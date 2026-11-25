@@ -287,3 +287,40 @@ You need: the repository, git, and (for the last step) admin rights on the GitHu
 8. Human part (once, by the repo admin): follow `docs/manual/01-team-setup.md` steps 1-3, then tell the team that `main` is protected.
 
 ---
+
+## A-W1-05 - errors.py check and package exports
+_Finished: 2026-11-25 16:47:47_
+
+**Files**
+- src/quiclite/wire/errors.py: not changed - it already matched the contract exactly.
+- tests/unit/wire/test_errors.py: new - subclass tests for the four error types and value checks for the `ERR_*` constants.
+- progress/journal/A-W1-05.md: filled in by the helper script and by me.
+- progress/status.json: updated by `agentkit.py start` / `done` (not edited by hand).
+
+**What to do**
+1. Open `src/quiclite/wire/errors.py` and `docs/spec/02-contracts.md`.
+   Expected: the `wire/errors.py` block in the contract and the file have the same
+   class names, docstrings and `ERR_*` names. Why: we may not rename or add anything.
+2. Open `docs/spec/01-wire-format.md`, section 7 "Error codes".
+   Expected: `0` NO_ERROR, `1` INTERNAL_ERROR, `2` PROTOCOL_VIOLATION,
+   `3` FLOW_CONTROL_ERROR, `4` HANDSHAKE_FAILED, `0x100` IDLE_TIMEOUT (local only).
+   Why: the test must use the spec numbers, not numbers we invent.
+3. Create the folder if it is missing: `mkdir -p tests/unit/wire`.
+4. Create `tests/unit/wire/test_errors.py` with these tests:
+   - a parametrized test that asserts `issubclass(error_class, QuicLiteError)` for
+     `DecodeError`, `AuthError`, `ProtocolError`, `ReceiveWindowExceeded`;
+   - a test that `QuicLiteError` is an `Exception`;
+   - a test that each `ERR_*` constant equals the number from step 2;
+   - a test that the six codes are all different.
+5. Run the test file and then the whole check:
+
+```bash
+python scripts/agentkit.py run -- pytest tests/unit/wire/test_errors.py
+python scripts/agentkit.py run -- make check
+```
+
+Expected: the first command prints `7 passed` and exit code 0. The second prints
+`All checks passed!`, `Success: no issues found`, `imports ok`, `10 passed` and
+exit code 0.
+
+---

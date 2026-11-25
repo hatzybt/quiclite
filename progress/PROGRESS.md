@@ -1,10 +1,10 @@
-# Progress report (generated 2026-11-25 16:14:39 - do not edit by hand)
+# Progress report (generated 2026-11-25 16:47:47 - do not edit by hand)
 
-**Overall: 4 / 114 required tasks done (3 %)**
+**Overall: 5 / 114 required tasks done (4 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
-| A | 4 | 0 | 0 | 31 |
+| A | 5 | 0 | 0 | 30 |
 | B | 0 | 0 | 0 | 17 |
 | C | 0 | 0 | 0 | 17 |
 | D | 0 | 0 | 0 | 14 |
@@ -17,13 +17,14 @@
 - none
 
 ## Next ready task per role
-- A: A-W1-05 - errors.py check and package exports
+- A: A-W1-06 - Varint codec
 - B: B-W1-01 - SendStream
 - C: C-W1-01 - RTT estimator
 - D: D-W1-01 - AEAD and key schedule with known-answer tests
 - E: E-W1-01 - Virtual clock and scheduler
 
 ## Recently finished
+- A-W1-05 - errors.py check and package exports (2026-11-25 16:47:47)
 - A-W1-04 - CODEOWNERS and team setup (human steps inside) (2026-11-25 16:14:39)
 - A-W1-03 - CI workflow and the import-check script (2026-11-25 15:56:33)
 - A-W1-02 - Package tree and stub files (2026-11-25 14:49:32)

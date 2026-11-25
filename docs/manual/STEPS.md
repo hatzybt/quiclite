@@ -373,3 +373,29 @@ _Finished: 2026-11-25 17:01:33_
    Expected: only the two task files plus helper-managed progress files show as changed; `done` prints `DONE`. Then commit with `git add -A` and `git commit -m "A-W1-06: Varint codec"`. Why: the helper verifies the journal was filled, and the commit records the work.
 
 ---
+
+## A-W1-07 - Header and packet codec
+_Finished: 2026-11-25 22:15:22_
+
+**Files**
+- src/quiclite/wire/header.py: implemented encode_header, encode_packet and decode_packet; added ValueError checks for bad flags, wrong CID length and pn outside 0..2**64-1, and DecodeError checks for short packets and bad flags on decode
+- tests/unit/wire/test_header.py: new, 15 tests (17-byte size, exact layout, round trips, max pn, short packet, bad flags, wrong cid length, pn out of range)
+
+**What to do**
+1. Read `docs/spec/01-wire-format.md` section 3. Why: it fixes the layout - byte 0 flags (0x01 or 0x02), bytes 1..8 the CID, bytes 9..16 the packet number, all big-endian, `HEADER_LEN = 17`.
+2. Write the tests first in `tests/unit/wire/test_header.py`: exact 17-byte size, the exact byte layout, a round trip, a packet shorter than 17 bytes, flags 0x00/0x03/0xff, pn `2**64 - 1`, a CID that is not 8 bytes, and a pn out of range. Why: each test is one sentence from the task, so you can see which rule is broken.
+3. Run the tests and watch them fail with `NotImplementedError`:
+   ```
+   pytest tests/unit/wire/test_header.py -q
+   ```
+   Expected: 15 failures, all `NotImplementedError`.
+4. Implement the three functions in `src/quiclite/wire/header.py`. Key idea: `encode_header` returns `bytes((flags,)) + cid + pn.to_bytes(8, "big")` after checking the arguments; `encode_packet` just adds the payload; `decode_packet` checks the length is at least 17 and the flags are 0x01 or 0x02 (else `DecodeError`), then reads `data[1:9]` as the CID and `int.from_bytes(data[9:17], "big")` as the pn. The body is everything after byte 16.
+5. Run the tests again. Expected: `15 passed`.
+6. Run the type check and the full check:
+   ```
+   make types
+   make check
+   ```
+   Expected: `Success: no issues found in 22 source files`, then ruff/mypy/import check ok and `63 passed`.
+
+---

@@ -165,3 +165,38 @@ _Finished: 2026-11-25 14:49:32_
 Key idea: these files are a skeleton, not an implementation. Function bodies stay `raise NotImplementedError` (with two exceptions already written in the spec: `encode_frames` and the `PacketKeys`/dataclass declarations), so the frozen signatures exist while owners A–E fill in the real logic in later tasks. Re-export `__init__.py` files let callers write `from quiclite.core.crypto import Handshake`. The finished versions of all stubs are in the paths listed above and in `docs/spec/02-contracts.md`.
 
 ---
+
+## A-W1-03 - CI workflow and the import-check script
+_Finished: 2026-11-25 15:56:33_
+
+**Files**
+- tools/check_imports.py: new script that parses .py files with ast and flags forbidden top-level imports (socket, asyncio, time, random); prints each violation as `<path>:<line>: forbidden import <name>` and exits 1, else prints "imports ok" and exits 0.
+- tests/unit/test_check_imports.py: new pytest file with 3 tmp_path tests that call the script through subprocess.run (clean file, `import time`, `from random import Random`).
+- .github/workflows/ci.yml: new GitHub Actions workflow running lint/types/imports/test on Python 3.10 and 3.12 for push and pull_request.
+
+**What to do**
+1. Install dev tools once: `python -m pip install -e ".[dev]"`.
+2. Check the real source tree:
+   `python scripts/agentkit.py run -- python tools/check_imports.py`
+   Expected: prints `imports ok`, exit code 0. Why: wire/ and core/ import none of the forbidden modules.
+3. Run the new tests:
+   `python scripts/agentkit.py run -- pytest tests/unit/test_check_imports.py`
+   Expected: `3 passed`, exit code 0. Why: the clean file passes while `import time` and `from random import Random` each fail.
+4. Run both required final checks (each must exit 0):
+   `python scripts/agentkit.py run -- pytest tests/unit/test_check_imports.py`
+   `python scripts/agentkit.py run -- make imports`
+   Expected for `make imports`: prints `python tools/check_imports.py` then `imports ok`, exit code 0.
+5. Run the whole gate:
+   `python scripts/agentkit.py run -- make check`
+   Expected: `All checks passed!`, `Success: no issues found in 22 source files`, `imports ok`, `3 passed`, exit code 0.
+6. See a violation by hand (optional): make a temp dir with `bad.py` containing `import time`, then run `python tools/check_imports.py <temp dir>`. Expected: a line like `<temp dir>/bad.py:1: forbidden import time`, exit code 1. Why: the script reports the file, line number and forbidden module name for every hit.
+
+Real commands (copy/paste in order):
+```bash
+python scripts/agentkit.py run -- python tools/check_imports.py
+python scripts/agentkit.py run -- pytest tests/unit/test_check_imports.py
+python scripts/agentkit.py run -- make imports
+python scripts/agentkit.py run -- make check
+```
+
+---

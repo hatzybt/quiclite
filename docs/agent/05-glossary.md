@@ -1,0 +1,27 @@
+# Glossary (plain words)
+
+- **UDP**: sends independent datagrams. No guarantee of delivery or order.
+- **TCP**: one ordered reliable byte stream. If one packet is lost, everything behind it waits (head-of-line blocking).
+- **QUIC / QUIC-lite**: reliability, ordering, encryption and many streams built on top of UDP. Our project builds a small version.
+- **Stream**: an independent ordered byte channel inside one connection. A lost packet delays only the streams whose data it carried.
+- **HoL blocking (head-of-line)**: a lost packet stalls data that arrived after it. The project must prove QUIC-lite avoids this across streams.
+- **Frame**: a small typed record inside a packet (STREAM, ACK, CRYPTO, ...).
+- **Packet number (pn)**: counts packets sent, starting at 0, never reused. Different from stream offsets.
+- **Offset**: position of a byte inside a stream (byte 0 is the first byte written).
+- **ACK**: the receiver tells the sender which packet numbers arrived.
+- **RTT**: round-trip time. **smoothed_rtt**: a running average of RTT samples. **rttvar**: how much RTT wobbles.
+- **PTO (probe timeout)**: a timer; if no ACK arrives in time, send a probe packet to wake things up.
+- **Loss detection**: deciding a packet is lost because 3 newer packets were acked (packet threshold) or too much time passed (time threshold).
+- **cwnd (congestion window)**: how many bytes may be unacknowledged in flight. **ssthresh**: the size where slow start stops and careful growth starts.
+- **NewReno**: our congestion control: grow fast (slow start), then slowly, and halve on loss.
+- **Sans-I/O**: code that never does I/O itself; it is fed bytes and the time, and returns bytes to send.
+- **AEAD / AES-GCM**: encryption that also detects tampering. **Nonce**: a number used once per packet (never reuse it with the same key).
+- **AAD (associated data)**: data that is authenticated but not encrypted (our packet header).
+- **X25519 / HKDF**: key agreement and key derivation. Two sides exchange public keys, compute the same secret, and derive the same keys.
+- **MITM (man-in-the-middle)**: an attacker who swaps the public keys. Our unauthenticated handshake is open to it (documented limitation).
+- **CID**: connection id, 8 bytes, lets the server tell connections apart on one UDP port.
+- **qlog**: our JSON-lines log of packets and congestion state; all plots come from it.
+- **netem**: Linux tool that adds delay and loss to a network interface (used for the final TCP comparison).
+- **p50 / p95 / p99**: the value below which 50 / 95 / 99 percent of measurements fall.
+- **ADR**: architecture decision record: one short file explaining a decision.
+- **Gate**: Friday check that must pass before new features start.

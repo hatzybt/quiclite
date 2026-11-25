@@ -1,5 +1,5 @@
 # CODEOWNERS - who must review a pull request that touches which path.
-# The handles below are PLACEHOLDERS. Replace @HANDLE_A ... @HANDLE_E with the
+# The handles below are PLACEHOLDERS. Replace @hatzybt ... @hatzybt with the
 # real GitHub usernames before the rule is switched on; see
 # docs/manual/01-team-setup.md.
 #
@@ -7,32 +7,32 @@
 # specific paths below the general ones.
 
 # A - tech lead: wire format, connection core, docs and the root files
-/src/quiclite/wire/            @HANDLE_A
-/src/quiclite/core/connection.py @HANDLE_A
-/src/quiclite/core/interfaces.py @HANDLE_A
-/src/quiclite/core/ack_tracker.py @HANDLE_A
-/tests/unit/wire/              @HANDLE_A
-/docs/                         @HANDLE_A
-/pyproject.toml                @HANDLE_A
-/Makefile                      @HANDLE_A
-/CODEOWNERS                    @HANDLE_A
+/src/quiclite/wire/            @hatzybt
+/src/quiclite/core/connection.py @hatzybt
+/src/quiclite/core/interfaces.py @hatzybt
+/src/quiclite/core/ack_tracker.py @hatzybt
+/tests/unit/wire/              @hatzybt
+/docs/                         @hatzybt
+/pyproject.toml                @hatzybt
+/Makefile                      @hatzybt
+/CODEOWNERS                    @hatzybt
 
 # B - streams
-/src/quiclite/core/streams/    @HANDLE_B
-/tests/unit/streams/           @HANDLE_B
+/src/quiclite/core/streams/    @hatzybt
+/tests/unit/streams/           @hatzybt
 
 # C - recovery and congestion control
-/src/quiclite/core/recovery/   @HANDLE_C
-/tests/unit/recovery/          @HANDLE_C
+/src/quiclite/core/recovery/   @hatzybt
+/tests/unit/recovery/          @hatzybt
 
 # D - crypto, handshake and I/O
-/src/quiclite/core/crypto/     @HANDLE_D
-/src/quiclite/io/              @HANDLE_D
-/tests/unit/crypto/            @HANDLE_D
+/src/quiclite/core/crypto/     @hatzybt
+/src/quiclite/io/              @hatzybt
+/tests/unit/crypto/            @hatzybt
 
 # E - simulation, tools, benchmarks and CI
-/tools/                        @HANDLE_E
-/tests/sim/                    @HANDLE_E
-/tests/e2e/                    @HANDLE_E
-/bench/                        @HANDLE_E
-/.github/                      @HANDLE_E
+/tools/                        @hatzybt
+/tests/sim/                    @hatzybt
+/tests/e2e/                    @hatzybt
+/bench/                        @hatzybt
+/.github/                      @hatzybt

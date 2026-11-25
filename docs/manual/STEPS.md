@@ -200,3 +200,90 @@ python scripts/agentkit.py run -- make check
 ```
 
 ---
+
+## A-W1-04 - CODEOWNERS and team setup (human steps inside)
+_Finished: 2026-11-25 16:14:39_
+
+**Files**
+- `CODEOWNERS` (new): 21 lines, one path per line, all with placeholder handles. A owns 9 paths (wire/, connection.py, interfaces.py, ack_tracker.py, tests/unit/wire/, docs/, pyproject.toml, Makefile, CODEOWNERS), B owns 2 (streams/ and its tests), C owns 2 (recovery/ and its tests), D owns 3 (crypto/, io/, tests/unit/crypto/), E owns 5 (tools/, tests/sim/, tests/e2e/, bench/, .github/). A short comment at the top says the handles are placeholders.
+- `docs/manual/01-team-setup.md` (new): the human steps. Step 1 replaces `@HANDLE_A`...`@HANDLE_E` with real GitHub usernames (editor or `sed`, then `grep HANDLE CODEOWNERS` must print nothing). Step 2 adds the `main` branch rule in GitHub Settings > Branches: require a pull request, 1 approval, CI status checks, review from Code Owners. Step 3 checks it with a small pull request. The reviewer table (A by C, B by A, C by B, D by E, E by D) is at the top.
+- `progress/journal/A-W1-04.md` (new): this journal.
+- `progress/status.json` (modified by `agentkit.py start`/`done`, not by hand).
+
+**What to do**
+You need: the repository, git, and (for the last step) admin rights on the GitHub repository. Run everything from the repository root.
+
+1. Check that you start clean and make a branch.
+   ```bash
+   git status --short
+   git switch -c a/A-W1-04
+   ```
+   Expected: the first command prints nothing (no changed files). The second prints `Switched to a new branch 'a/A-W1-04'`.
+   Why: every task gets its own branch, so `main` stays clean.
+
+2. Create the file `CODEOWNERS` (no extension) in the repository root. Start with a comment saying the handles are placeholders, then write one line per path: the path, spaces, then the owner handle. The full list is:
+   ```text
+   /src/quiclite/wire/            @HANDLE_A
+   /src/quiclite/core/connection.py @HANDLE_A
+   /src/quiclite/core/interfaces.py @HANDLE_A
+   /src/quiclite/core/ack_tracker.py @HANDLE_A
+   /tests/unit/wire/              @HANDLE_A
+   /docs/                         @HANDLE_A
+   /pyproject.toml                @HANDLE_A
+   /Makefile                      @HANDLE_A
+   /CODEOWNERS                    @HANDLE_A
+   /src/quiclite/core/streams/    @HANDLE_B
+   /tests/unit/streams/           @HANDLE_B
+   /src/quiclite/core/recovery/   @HANDLE_C
+   /tests/unit/recovery/          @HANDLE_C
+   /src/quiclite/core/crypto/     @HANDLE_D
+   /src/quiclite/io/              @HANDLE_D
+   /tests/unit/crypto/            @HANDLE_D
+   /tools/                        @HANDLE_E
+   /tests/sim/                    @HANDLE_E
+   /tests/e2e/                    @HANDLE_E
+   /bench/                        @HANDLE_E
+   /.github/                      @HANDLE_E
+   ```
+   Why: GitHub reads this file to know who must review a pull request. A trailing `/` means the whole folder; a path with a file name means that one file.
+
+3. Check the list.
+   ```bash
+   grep -c HANDLE CODEOWNERS
+   awk '!/^#/ && NF {print $1}' CODEOWNERS | wc -l
+   ```
+   Expected: `21` and `21`.
+   Why: 21 paths, each with one placeholder handle. If the numbers differ, a line is missing or a comment line has no `#`.
+
+4. Create `docs/manual/01-team-setup.md` and write three sections:
+   - Step 1: replace each `@HANDLE_X` with the real GitHub username (by hand or with `sed -i 's/@HANDLE_A/realname/g' CODEOWNERS`), then `grep HANDLE CODEOWNERS` must print nothing.
+   - Step 2: on GitHub open Settings > Branches (or Rules), add a rule for `main` with: require a pull request, 1 approval, require status checks (the CI job) to pass, require review from Code Owners.
+   - Step 3: open a small pull request and check that the right reviewer is requested and the merge button stays grey until the checks pass.
+   Also add the reviewer table: A reviewed by C, B by A, C by B, D by E, E by D.
+   Why: the task cannot be finished by code; a human must do these clicks, so they must be written down in simple words.
+
+5. Run the task's `Done when` checks.
+   ```bash
+   test -f CODEOWNERS && echo ok1
+   test -f docs/manual/01-team-setup.md && echo ok2
+   ```
+   Expected: `ok1` then `ok2`, exit code 0 for both.
+   Why: the task is only done when both files exist.
+
+6. Run the whole project check.
+   ```bash
+   make check
+   ```
+   Expected: `All checks passed!`, `Success: no issues found in 22 source files`, `imports ok`, `3 passed`, exit code 0.
+   Why: it proves the new files did not break lint, types, imports or tests.
+
+7. Commit on the branch.
+   ```bash
+   git add -A
+   git commit -m "A-W1-04: CODEOWNERS and team setup (human steps inside)"
+   ```
+   Expected: a commit is created; `git status --short` prints nothing afterwards.
+
+8. Human part (once, by the repo admin): follow `docs/manual/01-team-setup.md` steps 1-3, then tell the team that `main` is protected.
+
+---

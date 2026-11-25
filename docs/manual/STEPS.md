@@ -399,3 +399,56 @@ _Finished: 2026-11-25 22:15:22_
    Expected: `Success: no issues found in 22 source files`, then ruff/mypy/import check ok and `63 passed`.
 
 ---
+
+## A-W1-08 - Frame encoders
+_Finished: 2026-11-25 23:54:20_
+
+**Files**
+- src/quiclite/wire/frames.py: implemented `encode_frame`, `encoded_size`,
+  `is_ack_eliciting` and the private `_validate_ack` helper (`decode_frames`
+  is still a stub for a later task).
+- tests/unit/wire/test_frames_encode.py: new, 31 tests (exact spec bytes,
+  encoded sizes, UTF-8 reason length, ACK range rules, ack-eliciting, plus a
+  1-byte and a 2-byte ACK delay case).
+- docs/agent/tasks/A-wire-core.md: one-time, human-approved fix of the A-W1-08
+  example: 100 is `40 64` (2-byte varint), and a `delay_us=5` one-byte ACK
+  example was added. No spec file changed.
+
+**What to do**
+1. Read `docs/spec/01-wire-format.md` section 5 (frames) and section 2
+   (varint). Why: section 5 gives each type byte and field order; section 2
+   says a varint uses the smallest form, so one byte holds only 0..63 and 100
+   must be written as `40 64` (prefix `01` in the top bits, then the value).
+2. Write the tests first in `tests/unit/wire/test_frames_encode.py`: a table
+   `frame -> exact bytes` (PING, PADDING, STREAM, STREAM+FIN, CRYPTO,
+   CONNECTION_CLOSE, ACK with a 2-byte delay, ACK with a 1-byte delay), a
+   size test, an ack-eliciting test, and ACK-rule rejection tests. Why: the
+   table pins the wire format byte by byte, so a wrong prefix or field order
+   is caught immediately.
+3. Run the tests and watch them fail:
+   ```
+   pytest tests/unit/wire/test_frames_encode.py -q
+   ```
+   Expected: every test fails with `NotImplementedError` (the stubs are empty).
+4. Implement `encode_frame` in `src/quiclite/wire/frames.py`. Key idea: check
+   the frame type, write the type byte (`0x09` instead of `0x08` when
+   `fin=True`), then write each number with `encode_varint` and append the
+   payload bytes last. Before an ACK, `_validate_ack` checks 1..64 ranges,
+   `start <= end`, newest-first with a real gap, and
+   `ranges[0].end == largest`; it raises `ValueError` when broken.
+   `encoded_size` is `len(encode_frame(frame))`, and `is_ack_eliciting` is an
+   `isinstance` check for STREAM, CRYPTO and PING.
+5. Run the tests again:
+   ```
+   pytest tests/unit/wire/test_frames_encode.py -q
+   ```
+   Expected: `31 passed`.
+6. Run the type check and the full gate:
+   ```
+   make types
+   make check
+   ```
+   Expected: `Success: no issues found in 22 source files`, then
+   `All checks passed!`, `imports ok` and `94 passed`.
+
+---

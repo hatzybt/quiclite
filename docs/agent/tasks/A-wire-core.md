@@ -95,7 +95,7 @@ Depends on: A-W1-07
 Files: src/quiclite/wire/frames.py, tests/unit/wire/test_frames_encode.py
 Read: docs/spec/01-wire-format.md (section 5)
 Steps:
-1. Write tests with exact expected bytes: PingFrame -> b"\x01"; PaddingFrame(3) -> b"\x00\x00\x00"; StreamFrame(4, 0, b"hi") -> 08 04 00 02 'h' 'i'; same with fin=True starts with 09; CryptoFrame(0, b"x") -> 06 00 01 'x'; CloseFrame(2, "no") -> 1c 02 02 'n' 'o'; AckFrame(5, 100, ((3, 5), (0, 1))) -> 02 05 64 02 03 05 00 01 (note 100 = 0x64 fits one byte). Also encoded_size(frame) == len(encode_frame(frame)); is_ack_eliciting is True only for STREAM, CRYPTO, PING.
+1. Write tests with exact expected bytes: PingFrame -> b"\x01"; PaddingFrame(3) -> b"\x00\x00\x00"; StreamFrame(4, 0, b"hi") -> 08 04 00 02 'h' 'i'; same with fin=True starts with 09; CryptoFrame(0, b"x") -> 06 00 01 'x'; CloseFrame(2, "no") -> 1c 02 02 'n' 'o'; AckFrame(5, 100, ((3, 5), (0, 1))) -> 02 05 40 64 02 03 05 00 01 (100 needs the 2-byte varint form: prefix 0x40 then 0x64; one byte holds at most 63); AckFrame(5, 5, ((3, 5), (0, 1))) -> 02 05 05 02 03 05 00 01 (a one-byte delay). Also encoded_size(frame) == len(encode_frame(frame)); is_ack_eliciting is True only for STREAM, CRYPTO, PING.
 2. Implement encode_frame, encoded_size, is_ack_eliciting. For AckFrame raise ValueError if the ranges break the rules in section 5 (this protects the encoder).
 3. Run the tests until they pass.
 Done when: `python scripts/agentkit.py run -- pytest tests/unit/wire/test_frames_encode.py` exits 0 and `python scripts/agentkit.py run -- make types` exits 0.

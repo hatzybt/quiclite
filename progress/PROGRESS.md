@@ -1,10 +1,10 @@
-# Progress report (generated 2026-11-25 22:15:22 - do not edit by hand)
+# Progress report (generated 2026-11-25 23:54:20 - do not edit by hand)
 
-**Overall: 7 / 114 required tasks done (6 %)**
+**Overall: 8 / 114 required tasks done (7 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
-| A | 7 | 0 | 0 | 28 |
+| A | 8 | 0 | 0 | 27 |
 | B | 0 | 0 | 0 | 17 |
 | C | 0 | 0 | 0 | 17 |
 | D | 0 | 0 | 0 | 14 |
@@ -17,13 +17,14 @@
 - none
 
 ## Next ready task per role
-- A: A-W1-08 - Frame encoders
+- A: A-W1-09 - Frame decoder
 - B: B-W1-01 - SendStream
 - C: C-W1-01 - RTT estimator
 - D: D-W1-01 - AEAD and key schedule with known-answer tests
 - E: E-W1-01 - Virtual clock and scheduler
 
 ## Recently finished
+- A-W1-08 - Frame encoders (2026-11-25 23:54:20)
 - A-W1-07 - Header and packet codec (2026-11-25 22:15:22)
 - A-W1-06 - Varint codec (2026-11-25 17:01:33)
 - A-W1-05 - errors.py check and package exports (2026-11-25 16:47:47)

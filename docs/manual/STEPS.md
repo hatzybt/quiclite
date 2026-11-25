@@ -324,3 +324,52 @@ Expected: the first command prints `7 passed` and exit code 0. The second prints
 exit code 0.
 
 ---
+
+## A-W1-06 - Varint codec
+_Finished: 2026-11-25 17:01:33_
+
+**Files**
+- src/quiclite/wire/varint.py: replaced the three `NotImplementedError` stubs with the RFC 9000 section 16 codec (`encode_varint`, `decode_varint`, `varint_size`) and added the `DecodeError` import.
+- tests/unit/wire/test_varint.py: new file with 38 spec-derived test cases (7 known answers for encode and decode, 8 boundary round trips, 2 out-of-range values, 4 truncated buffers, pos offset, non-minimal encoding, 8 `varint_size` checks).
+- progress/status.json and progress/journal/A-W1-06.md were changed by the agentkit helper (`start`, `log`, `run`, `done`), not hand-edited. No other file was touched.
+
+**What to do**
+1. Check the ground. In `/home/hatzy/Projects/quiclite` run:
+   ```bash
+   python --version
+   git status --short
+   git branch --show-current
+   ```
+   Expected: Python 3.x, a clean-enough tree (only helper progress files may be modified from the previous task), branch `main`. Why: do not stomp on someone else's changes.
+2. Get on the task branch (it was created for this task):
+   ```bash
+   git switch a/A-W1-06
+   ```
+   If that branch does not exist yet, use `git switch -c a/A-W1-06`. Expected: `Đã chuyển đến nhánh 'a/A-W1-06'` or `Switched to branch 'a/A-W1-06'`. Why: each task gets its own branch so commits stay separate.
+3. Read the pinned rules: `docs/spec/01-wire-format.md` section 2. The first byte's top 2 bits give the length: `00` -> 1 byte (0..63), `01` -> 2 bytes (0..16383), `10` -> 4 bytes (0..2^30-1), `11` -> 8 bytes (0..2^62-1). Everything is big-endian; the encoder must use the smallest form; `n < 0` or `n >= 2**62` is a `ValueError`; a truncated varint is a `DecodeError`; non-minimal encodings are accepted; `decode_varint(buf, pos)` returns `(value, new_pos)`; `varint_size(n) == len(encode_varint(n))`. Why: the spec wins over any guess.
+4. Write the tests BEFORE the code as `tests/unit/wire/test_varint.py`. Use `pytest.mark.parametrize` with these seven `(n, bytes)` known answers: `0 -> 00`, `63 -> 3f`, `64 -> 40 40`, `16383 -> 7f ff`, `16384 -> 80 00 40 00`, `494878333 -> 9d 7f 3e 7d`, `151288809941952652 -> c2 19 7c 5e ff 14 e8 8c`; assert both `encode_varint(n) == wire` and `decode_varint(wire) == (n, len(wire))`. Also test round trips for `0, 63, 64, 16383, 16384, 2**30-1, 2**30, 2**62-1`, `ValueError` for `-1` and `2**62`, `DecodeError` for `b""`, `b"\x40"`, `b"\x80\x00"`, `b"\xc0\x00\x00\x00"`, `decode_varint(b"\x00\x05", 1) == (5, 2)`, non-minimal `decode_varint(b"\x40\x05") == (5, 2)`, and `varint_size(n) == len(encode_varint(n))`. Import `DecodeError` from `quiclite.wire.errors`. Why: tests encode the spec, so they must exist before the implementation.
+5. Watch them fail (the local shell needs the project venv on PATH; agentkit records the exact command after `--`):
+   ```bash
+   env PATH="/home/hatzy/Projects/quiclite/.venv/bin:$PATH" python scripts/agentkit.py run -- pytest tests/unit/wire/test_varint.py
+   ```
+   Expected: exit code 1, summary `38 failed in 0.26s`, failures are `NotImplementedError` from the stubs. Why: proves the tests actually exercise the missing code.
+6. Implement `src/quiclite/wire/varint.py`. For `encode_varint`, reject `n < 0 or n >= 1 << 62`, then pick the first form that fits and OR in its prefix: `n < 1<<6` -> `bytes((n,))`; `n < 1<<14` -> `(n | 0x4000).to_bytes(2, "big")`; `n < 1<<30` -> `(n | 0x80000000).to_bytes(4, "big")`; else `(n | 0xC000000000000000).to_bytes(8, "big")`. For `decode_varint(buf, pos=0)`, raise `DecodeError` if `pos < 0 or pos >= len(buf)`; set `prefix = buf[pos] >> 6`, `length = 1 << prefix` (so 1, 2, 4, 8); raise `DecodeError` if `pos + length > len(buf)`; else return `(raw & ((1 << (8*length - 2)) - 1), pos + length)` where `raw = int.from_bytes(buf[pos:pos+length], "big")`. Do not check for minimality. For `varint_size(n)`, return `len(encode_varint(n))`. Why: the OR-ed prefix bits are the top 2 bits and the mask removes them; the prefix itself tells how many bytes to read.
+7. Re-run the unit tests:
+   ```bash
+   env PATH="/home/hatzy/Projects/quiclite/.venv/bin:$PATH" python scripts/agentkit.py run -- pytest tests/unit/wire/test_varint.py
+   ```
+   Expected: `38 passed in 0.13s`, exit code 0. Why: the implementation must satisfy the untampered tests.
+8. Run the final checks, one at a time:
+   ```bash
+   env PATH="/home/hatzy/Projects/quiclite/.venv/bin:$PATH" python scripts/agentkit.py run -- make types
+   env PATH="/home/hatzy/Projects/quiclite/.venv/bin:$PATH" python scripts/agentkit.py run -- make check
+   ```
+   Expected: `make types` -> `Success: no issues found in 22 source files`; `make check` -> `All checks passed!`, mypy success, `imports ok`, `48 passed in 0.24s`; both exit code 0. Why: types, lint, import rules and the whole suite must stay green.
+9. Check what you changed and close the task:
+   ```bash
+   git status --short
+   python scripts/agentkit.py done A-W1-06
+   ```
+   Expected: only the two task files plus helper-managed progress files show as changed; `done` prints `DONE`. Then commit with `git add -A` and `git commit -m "A-W1-06: Varint codec"`. Why: the helper verifies the journal was filled, and the commit records the work.
+
+---

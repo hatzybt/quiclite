@@ -73,3 +73,95 @@ Run everything from the repository root (the folder with `AGENTS.md` and `Makefi
    Expected: `(.venv)` disappears from the prompt.
 
 ---
+
+## A-W1-02 - Package tree and stub files
+_Finished: 2026-11-25 14:49:32_
+
+**Files**
+- src/quiclite/wire/__init__.py: new, empty package marker
+- src/quiclite/core/__init__.py: new, empty package marker
+- src/quiclite/io/__init__.py: new, empty package marker
+- src/quiclite/wire/errors.py: new, contract block (error classes + codes)
+- src/quiclite/wire/varint.py: new, contract block (encode/decode/size stubs)
+- src/quiclite/wire/header.py: new, contract block (Header dataclass + codec stubs)
+- src/quiclite/wire/frames.py: new, contract block (frame dataclasses + codec stubs)
+- src/quiclite/core/interfaces.py: new, contract block (Config, SentPacket, events, Protocols)
+- src/quiclite/core/connection.py: new, contract block (Connection sans-I/O surface)
+- src/quiclite/core/ack_tracker.py: new, contract block (AckTracker stubs)
+- src/quiclite/core/streams/__init__.py: new, contract block (re-exports StreamManager)
+- src/quiclite/core/streams/manager.py: new, contract block (StreamManager stubs, owner B)
+- src/quiclite/core/streams/send_stream.py: new, docstring + future import (owner B helper)
+- src/quiclite/core/streams/recv_stream.py: new, docstring + future import (owner B helper)
+- src/quiclite/core/recovery/__init__.py: new, contract block (re-exports Recovery)
+- src/quiclite/core/recovery/loss.py: new, contract block (Recovery stubs, owner C)
+- src/quiclite/core/recovery/rtt.py: new, docstring + future import (owner C helper)
+- src/quiclite/core/recovery/sent_packets.py: new, docstring + future import (owner C helper)
+- src/quiclite/core/recovery/newreno.py: new, docstring + future import (owner C helper)
+- src/quiclite/core/crypto/__init__.py: new, contract block (re-exports Handshake, PacketKeys, derive_keys)
+- src/quiclite/core/crypto/aead.py: new, contract block (PacketKeys stubs, owner D)
+- src/quiclite/core/crypto/keys.py: new, contract block (derive_keys stub, owner D)
+- src/quiclite/core/crypto/handshake.py: new, contract block (Handshake stubs, owner D)
+- src/quiclite/io/endpoint.py: new, docstring + future import (owner D)
+- src/quiclite/io/api.py: new, docstring + future import (owner D)
+- src/quiclite/io/clock.py: new, docstring + future import (owner D)
+- tools/__init__.py: new, docstring + future import
+- tools/lossy_proxy.py: new, docstring + future import
+- tools/sim/__init__.py: new, docstring + future import
+- tools/sim/clock.py: new, docstring + future import
+- tools/sim/link.py: new, docstring + future import
+- tools/sim/runner.py: new, docstring + future import
+- tools/apps/__init__.py: new, docstring + future import
+- tools/tcp_baseline/__init__.py: new, docstring + future import
+- tools/netem/README.md: new, one line "netem scripts go here"
+- bench/run.py: new, docstring, future import, main() raising NotImplementedError
+- bench/plot.py: new, docstring, future import, main() raising NotImplementedError
+- bench/scenarios/.gitkeep: new, empty placeholder
+- bench/results/.gitkeep: new, empty placeholder
+- tests/unit/wire/.gitkeep: new, empty placeholder
+- tests/unit/streams/.gitkeep: new, empty placeholder
+- tests/unit/recovery/.gitkeep: new, empty placeholder
+- tests/unit/crypto/.gitkeep: new, empty placeholder
+- tests/sim/.gitkeep: new, empty placeholder
+- tests/e2e/.gitkeep: new, empty placeholder
+- src/quiclite/__init__.py: already present and empty from A-W1-01, left unchanged
+
+**What to do**
+1. Read `docs/spec/02-contracts.md`. Why: it is the frozen API; the stub files must match it exactly, so never invent a parameter name.
+2. Work from the repo root and create the directory tree and the empty files. Why: Python needs `__init__.py` to treat folders as packages, and Git needs a `.gitkeep` to keep empty folders.
+   ```
+   mkdir -p src/quiclite/{wire,core/streams,core/recovery,core/crypto,io} \
+            tools/{sim,apps,tcp_baseline,netem} bench/{scenarios,results} \
+            tests/{unit/wire,unit/streams,unit/recovery,unit/crypto,sim,e2e}
+   touch src/quiclite/__init__.py src/quiclite/wire/__init__.py \
+         src/quiclite/core/__init__.py src/quiclite/io/__init__.py \
+         bench/scenarios/.gitkeep bench/results/.gitkeep \
+         tests/unit/{wire,streams,recovery,crypto}/.gitkeep \
+         tests/{sim,e2e}/.gitkeep
+   ```
+   Expected: no output; the empty files exist.
+3. For each file with a `# FILE: <path>` block in the spec, create that path and copy the block exactly, dropping only the `# FILE:` line. Why: the signatures and even the docstrings are pinned and will be checked later by `inspect.signature`. There are 15 such blocks: 4 in `wire/`, 3 directly in `core/`, `streams/manager.py` + `streams/__init__.py`, `recovery/loss.py` + `recovery/__init__.py`, 3 in `crypto/` + `crypto/__init__.py`.
+4. For every other `.py` file named in the task, write a one-line module docstring plus `from __future__ import annotations`. Why: a stub must import cleanly without pretending to implement anything. The bench scripts additionally need:
+   ```
+   def main() -> None:
+       raise NotImplementedError
+
+   if __name__ == "__main__":
+       main()
+   ```
+   Write `tools/netem/README.md` with the single line `netem scripts go here`.
+5. Check that every module imports. Why: an import error in a stub would block every other role.
+   ```
+   python -c "import pkgutil, quiclite; [__import__(m.name) for m in pkgutil.walk_packages(quiclite.__path__, 'quiclite.')]; print('all imports ok')"
+   ```
+   Expected: `all imports ok`.
+6. Run the two quality gates:
+   ```
+   make lint
+   make types
+   ```
+   Expected: `All checks passed!` and `Success: no issues found in 22 source files`.
+7. Optional full check: `make check`. Expected on a fresh tree: lint and types pass, then it fails at `python tools/check_imports.py` with "No such file or directory", because that script belongs to a later task. Do not create it from this task.
+
+Key idea: these files are a skeleton, not an implementation. Function bodies stay `raise NotImplementedError` (with two exceptions already written in the spec: `encode_frames` and the `PacketKeys`/dataclass declarations), so the frozen signatures exist while owners A–E fill in the real logic in later tasks. Re-export `__init__.py` files let callers write `from quiclite.core.crypto import Handshake`. The finished versions of all stubs are in the paths listed above and in `docs/spec/02-contracts.md`.
+
+---

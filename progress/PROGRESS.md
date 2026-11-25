@@ -1,10 +1,10 @@
-# Progress report (generated 2026-11-25 14:05:13 - do not edit by hand)
+# Progress report (generated 2026-11-25 14:49:32 - do not edit by hand)
 
-**Overall: 1 / 114 required tasks done (0 %)**
+**Overall: 2 / 114 required tasks done (1 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
-| A | 1 | 0 | 0 | 34 |
+| A | 2 | 0 | 0 | 33 |
 | B | 0 | 0 | 0 | 17 |
 | C | 0 | 0 | 0 | 17 |
 | D | 0 | 0 | 0 | 14 |
@@ -17,11 +17,12 @@
 - none
 
 ## Next ready task per role
-- A: A-W1-02 - Package tree and stub files
-- B: nothing ready
-- C: nothing ready
-- D: nothing ready
-- E: nothing ready
+- A: A-W1-03 - CI workflow and the import-check script
+- B: B-W1-01 - SendStream
+- C: C-W1-01 - RTT estimator
+- D: D-W1-01 - AEAD and key schedule with known-answer tests
+- E: E-W1-01 - Virtual clock and scheduler
 
 ## Recently finished
+- A-W1-02 - Package tree and stub files (2026-11-25 14:49:32)
 - A-W1-01 - Project config files (2026-11-25 14:05:13)

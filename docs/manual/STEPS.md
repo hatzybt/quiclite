@@ -1091,3 +1091,35 @@ python scripts/agentkit.py done E-W1-04
 9. Fill this journal, run `python scripts/agentkit.py done E-W1-04`, then `git add -A && git commit -m "E-W1-04: G1 test: two Connection stubs exchange PING"` and push the new branch with `git push -u origin e/E-W1-04` (never force-push). Why: this records and shares the work.
 
 ---
+
+## E-W1-05 - Check netem on this machine (human steps inside)
+_Finished: 2026-11-26 16:32:27_
+
+**Files**
+- tools/netem/check_netem.sh: new bash script; refuses non-Linux/non-root, creates netns `qa` and `qb` with a veth pair (10.99.0.1/10.99.0.2), adds `tc netem delay 50ms loss 1%` on both veths, pings 5 times from `qa`, prints the average RTT, and deletes both namespaces through a `trap` on every exit path.
+- docs/manual/04-netem.md: new manual page with the exact human steps (`sudo bash tools/netem/check_netem.sh`), sample output and the ~100 ms expected RTT, the Docker `--cap-add NET_ADMIN` alternative, a laptop/OS/works table and a "Human ran" placeholder.
+- progress/journal/E-W1-05.md: filled in by me and by the helper script.
+- progress/status.json, docs/manual/STEPS.md, progress/PROGRESS.md: written automatically by the helper's `start`/`log`/`done` commands, not edited by hand.
+
+**What to do**
+Commands (run each one from the repository root):
+
+```
+python scripts/agentkit.py start E-W1-05
+python scripts/agentkit.py run -- bash -n tools/netem/check_netem.sh
+python scripts/agentkit.py run -- test -f docs/manual/04-netem.md
+sudo bash tools/netem/check_netem.sh
+python scripts/agentkit.py done E-W1-05
+```
+
+1. Check the ground: `python --version` and `git status --short`. Expected a clean tree. Why: do not mix your work with someone else's.
+2. Create and start the task branch: `git switch -c e/E-W1-05`, then `python scripts/agentkit.py start E-W1-05`. Why: the helper creates the journal and records progress.
+3. Read the "Network emulation" row and the "netem unusable on some laptops" risk in `docs/spec/00-original-plan.md`. Why: netem is only needed for the final TCP comparison; everyone else uses the proxy/simulator.
+4. Write `tools/netem/check_netem.sh` as above. Use `uname -s` and `EUID` guards with clear `die` messages, check for `ip`, `tc`, `ping`, `awk`, refuse to clobber existing `qa`/`qb` namespaces, install a `trap cleanup EXIT` **before** creating anything, then `ip netns add`, `ip link add ... type veth peer name`, move each end with `ip link set ... netns`, add `10.99.0.1/24` and `10.99.0.2/24`, bring the links up, add `tc qdisc add dev ... root netem delay 50ms loss 1%` on both ends, run `ip netns exec qa ping -c 5 -W 2 10.99.0.2`, and parse the `min/avg/max` line with `awk -F'/'`. Why: the trap guarantees cleanup even if a command fails.
+5. Write `docs/manual/04-netem.md` with the exact human command, the sample output, why the RTT is ~100 ms (50 ms each way), the Docker command `docker run --rm -it --cap-add NET_ADMIN -v "$PWD":/work -w /work ubuntu:22.04 bash` plus `apt-get install -y iproute2 iputils-ping`, the results table and the "Human ran" heading. Why: a student without AI must be able to do the check from the manual alone.
+6. Run `python scripts/agentkit.py run -- bash -n tools/netem/check_netem.sh`. Expected: no output, exit code 0. Why: this is the first `Done when:` command and checks the script parses.
+7. Run `python scripts/agentkit.py run -- test -f docs/manual/04-netem.md`. Expected: no output, exit code 0. Why: this is the second `Done when:` condition (the manual exists).
+8. A person with root runs `sudo bash tools/netem/check_netem.sh`, sees a ~100 ms average RTT, and pastes the whole output into `progress/journal/E-W1-05.md` under "Human ran" plus a row in the manual's table. Why: this machine has no passwordless sudo, so the AI cannot perform this step.
+9. Fill this journal, run `python scripts/agentkit.py done E-W1-05`, then `git add -A && git commit -m "E-W1-05: Check netem on this machine (human steps inside)"` and `git push -u origin e/E-W1-05`. Why: record the work and share it; never force-push.
+
+---

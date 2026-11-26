@@ -480,3 +480,26 @@ python scripts/agentkit.py run -- make check
 ```
 
 ---
+
+## A-W1-10 - Codec fuzz tests (R1)
+_Finished: 2026-11-26 12:02:36_
+
+**Files**
+- tests/unit/wire/test_codec_fuzz_r1.py: new Hypothesis strategies and three fuzz tests (round trip, random bytes, random truncation).
+- progress/journal/A-W1-10.md: this journal.
+- progress/status.json: written by the helper script.
+
+**What to do**
+1. Make sure you are on branch `a/A-W1-10` (`git branch --show-current`).
+2. Open `tests/unit/wire/test_codec_fuzz_r1.py`. Read the `ack_frames` strategy first: it builds ranges oldest-first, adds 2 to the cursor after each range to leave the required gap, then reverses the list so the newest range comes first.
+3. Read `merge_padding`: it joins neighbouring `PaddingFrame`s because the encoder writes a run of zero bytes and the decoder returns one frame for the whole run.
+4. Run just the fuzz tests. Expected: `3 passed`, exit code 0 (it takes about 40 seconds because each big test runs 10,000 examples).
+5. Run the whole gate. Expected: ruff/mypy/imports pass and 116 tests pass, exit code 0.
+
+```bash
+git branch --show-current
+python scripts/agentkit.py run -- pytest tests/unit/wire/test_codec_fuzz_r1.py
+python scripts/agentkit.py run -- make check
+```
+
+---

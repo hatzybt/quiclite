@@ -1,6 +1,6 @@
-# Progress report (generated 2026-11-26 14:54:38 - do not edit by hand)
+# Progress report (generated 2026-11-26 15:15:27 - do not edit by hand)
 
-**Overall: 20 / 114 required tasks done (17 %)**
+**Overall: 21 / 114 required tasks done (18 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
@@ -8,7 +8,7 @@
 | B | 3 | 0 | 0 | 14 |
 | C | 3 | 0 | 0 | 14 |
 | D | 2 | 0 | 0 | 12 |
-| E | 0 | 0 | 0 | 31 |
+| E | 1 | 0 | 0 | 30 |
 
 ## In progress
 - none
@@ -21,9 +21,10 @@
 - B: nothing ready
 - C: nothing ready
 - D: nothing ready
-- E: E-W1-01 - Virtual clock and scheduler
+- E: E-W1-02 - Simulated link with seeded loss and delay
 
 ## Recently finished
+- E-W1-01 - Virtual clock and scheduler (2026-11-26 15:15:27)
 - D-W1-02 - asyncio UDP echo proof of concept (2026-11-26 14:54:38)
 - D-W1-01 - AEAD and key schedule with known-answer tests (2026-11-26 14:47:32)
 - C-W1-03 - Design note for loss and PTO timers (2026-11-26 14:39:28)
@@ -38,4 +39,3 @@
 - A-W1-09 - Frame decoder (2026-11-26 11:47:22)
 - A-W1-08 - Frame encoders (2026-11-25 23:54:20)
 - A-W1-07 - Header and packet codec (2026-11-25 22:15:22)
-- A-W1-06 - Varint codec (2026-11-25 17:01:33)

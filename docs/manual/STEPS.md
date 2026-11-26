@@ -972,3 +972,29 @@ _Finished: 2026-11-26 14:54:38_
 6. Key lesson: we never write a receive loop or a thread. The event loop calls `datagram_received(data, addr)` for us whenever a datagram arrives, and we reply through the transport. `endpoint.py` in week 3 follows this same protocol-callback model.
 
 ---
+
+## E-W1-01 - Virtual clock and scheduler
+_Finished: 2026-11-26 15:15:27_
+
+**Files**
+- tools/sim/clock.py: replaced the docstring stub with the `Scheduler` class (heap, `now`, `at`, `peek`, `pop_next`)
+- tests/sim/test_sim_clock.py: new, 6 tests (time order, insertion-order ties, monotonic `now`, empty peek, peek does not advance, past scheduling raises)
+
+**What to do**
+1. Read `docs/spec/03-algorithms.md` section 1. Why: it pins time as a `float` in seconds, so the clock stores floats and starts at 0.0.
+2. Read the simulator API at the top of `docs/agent/tasks/E-sim-bench.md`. Why: it pins the method shapes: `now`, `at(time, callback)`, `peek() -> float | None`, `pop_next() -> None` that advances `now` and runs the callback.
+3. Create `tests/sim/test_sim_clock.py` with one test per property in the task. Why: the tests are the proof that ordering, ties, monotonic time, and empty peek all work. Include a test that `at()` raises `ValueError` when given a time before `now`.
+4. Run the tests before writing the code to see them fail:
+   ```
+   pytest tests/sim/test_sim_clock.py -q
+   ```
+   Expected: import/collection failures because `Scheduler` does not exist yet.
+5. Implement `Scheduler` in `tools/sim/clock.py`. Key idea: keep a `heapq` of `(time, seq, callback)`. `seq` is an int counter incremented on every `at()`, so when two events have the same time Python compares `seq` next and the earliest-inserted event wins (callbacks are never compared). `at()` rejects `time < now` with `ValueError`. `peek()` returns `self._events[0][0]` or `None` when empty. `pop_next()` pops the smallest tuple, sets `now` to its time, then calls the callback with no arguments. Since events pop in time order and past scheduling is forbidden, `now` never moves backwards; scheduling exactly at `now` is allowed.
+6. Run the tests again:
+   ```
+   pytest tests/sim/test_sim_clock.py -q
+   make lint
+   ```
+   Expected: `6 passed` and `All checks passed!`. The tests and lint are the two `Done when:` checks for this task.
+
+---

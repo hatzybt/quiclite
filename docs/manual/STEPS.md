@@ -998,3 +998,32 @@ _Finished: 2026-11-26 15:15:27_
    Expected: `6 passed` and `All checks passed!`. The tests and lint are the two `Done when:` checks for this task.
 
 ---
+
+## E-W1-02 - Simulated link with seeded loss and delay
+_Finished: 2026-11-26 15:22:00_
+
+**Files**
+- tools/sim/link.py: implemented `SimLink` (constructor with scheduler/rng/deliver/delay/loss, public `filters` list, and `send()` that filters, drops with `rng.random() < loss`, and schedules delivery at `now + delay`)
+- tests/sim/test_sim_link.py: new, 6 seeded deterministic tests (exact delay, total loss, seed repeatability, 5 % drop rate over 10,000 packets, filter drop, filter rewrite)
+
+**What to do**
+1. Read `docs/spec/04-test-catalog.md`, section "Layers / Simulator". Why: it pins the simulator as deterministic and seed-replayable, so no real clock or global RNG may be used.
+2. Read the pinned API at the top of `docs/agent/tasks/E-sim-bench.md`. Why: it fixes the shapes: `send(data: bytes, now: float) -> None`, a public `filters` list whose filters are `f(data, now) -> bytes | None`, and delivery through a callback.
+3. Read `tools/sim/clock.py` from E-W1-01. Why: `SimLink` uses `Scheduler.at(now + delay, callback)`, and `Scheduler.peek()`/`pop_next()` let tests drain and inspect arrivals without sleeping.
+4. Create `tests/sim/test_sim_link.py` first with one test per property in the task. Use a helper that drains the scheduler (`while scheduler.peek() is not None: scheduler.pop_next()`) and a helper that returns delivered indices for a `(seed, count, loss)` triple, so each test is fully determined by its seed.
+5. Implement `SimLink` in `tools/sim/link.py`. Key idea: keep `rng` as an injected `random.Random` (never call the global `random`); in `send()`, loop over `self.filters`, returning early if a filter returns `None` and replacing `data` otherwise; then return early if `self.rng.random() < self.loss`; finally call `self.scheduler.at(now + self.delay, lambda data=data: self.deliver(data))`. The `lambda data=data` binds the current bytes so each scheduled delivery keeps its own packet.
+6. Run the tests and lint:
+   ```
+   pytest tests/sim/test_sim_link.py -q
+   make lint
+   ```
+   Expected: `6 passed` and `All checks passed!`.
+7. Run the two `Done when:` commands plus the full check:
+   ```
+   python scripts/agentkit.py run -- pytest tests/sim/test_sim_link.py
+   python scripts/agentkit.py run -- make lint
+   python scripts/agentkit.py run -- make check
+   ```
+   Expected: `6 passed in 0.13s`, `All checks passed!`, and from `make check` mypy clean, `imports ok`, `196 passed`. Why: the first two are the task gate; `make check` proves the new code broke nothing anywhere else.
+
+---

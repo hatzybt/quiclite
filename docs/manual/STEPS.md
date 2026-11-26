@@ -924,3 +924,30 @@ Note: progress/status.json is written by the helper script, not edited by hand. 
 6. Since A-W1-01 is already done, run `python scripts/agentkit.py run -- make check`. Expected: ruff and mypy clean, imports ok, all tests pass.
 
 ---
+
+## D-W1-01 - AEAD and key schedule with known-answer tests
+_Finished: 2026-11-26 14:47:32_
+
+**Files**
+- src/quiclite/core/crypto/aead.py: implemented `PacketKeys.seal` and `PacketKeys.open` with `cryptography`'s `AESGCM`; added `_nonce` helper (iv XOR 12-byte big-endian pn); `InvalidTag` is converted to `AuthError`.
+- src/quiclite/core/crypto/keys.py: implemented `derive_keys` with `HKDF(SHA256)` using salt = `client_pub || server_pub`, the four fixed labels/lengths from spec 03 section 2, and crossed client/server keys.
+- tests/unit/crypto/test_aead_keys.py: new file with 7 tests (round trip, 3 bit-flip cases, wrong pn, hand-built nonce vs `AESGCM` directly, key schedule known answer with an independent stdlib HKDF).
+
+**What to do**
+1. Read docs/spec/01-wire-format.md section 4 and docs/spec/03-algorithms.md section 2. Why: they pin the nonce (`iv XOR pn`, pn as 12-byte big-endian), AAD (the 17 header bytes), the 16-byte tag, and the four HKDF labels/lengths.
+2. Write the tests first in tests/unit/crypto/test_aead_keys.py. Include helpers that (a) build the nonce by hand with `pn.to_bytes(12, "big")` and XOR, and (b) implement HKDF independently with only `hmac`/`hashlib` (`prk = HMAC(salt, ikm)`, `T1 = HMAC(prk, info || 0x01)`, first N bytes). Use fixed X25519 private keys of `b"\x01"*32` and `b"\x02"*32` and real public keys via `public_bytes(Encoding.Raw, PublicFormat.Raw)`. Why: the tests are the contract; the independent HKDF is the known answer.
+3. Run the tests to see them fail before implementing:
+   ```
+   python scripts/agentkit.py run -- pytest tests/unit/crypto/test_aead_keys.py -q
+   ```
+   Expected: 7 failures with `NotImplementedError` from the stubs.
+4. Implement `PacketKeys.seal`/`open` in src/quiclite/core/crypto/aead.py. Key idea: `AESGCM(send_key).encrypt(nonce, plaintext, header)` returns ciphertext||tag directly; `AESGCM(recv_key).decrypt(nonce, ciphertext, header)` verifies the tag and raises `InvalidTag` on failure, which we catch and re-raise as `AuthError`. Both use `zip(..., strict=True)` because iv and the pn bytes are both exactly 12 bytes.
+5. Implement `derive_keys` in src/quiclite/core/crypto/keys.py. Key idea: salt = `client_pub + server_pub`; call `HKDF(algorithm=hashes.SHA256(), length=N, salt=salt, info=label).derive(shared_secret)` for the four labels; client sends with the "c" outputs and receives with the "s" outputs; the server is the opposite.
+6. Run the focused tests and then everything:
+   ```
+   python scripts/agentkit.py run -- pytest tests/unit/crypto/test_aead_keys.py
+   python scripts/agentkit.py run -- make check
+   ```
+   Expected: `7 passed`; then ruff "All checks passed!", mypy "Success: no issues found in 22 source files", "imports ok", and `182 passed`. Why: `make check` is the project gate (lint + types + import check + all tests).
+
+---

@@ -1,13 +1,13 @@
-# Progress report (generated 2026-11-26 14:39:28 - do not edit by hand)
+# Progress report (generated 2026-11-26 14:47:32 - do not edit by hand)
 
-**Overall: 18 / 114 required tasks done (15 %)**
+**Overall: 19 / 114 required tasks done (16 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
 | A | 12 | 0 | 0 | 23 |
 | B | 3 | 0 | 0 | 14 |
 | C | 3 | 0 | 0 | 14 |
-| D | 0 | 0 | 0 | 14 |
+| D | 1 | 0 | 0 | 13 |
 | E | 0 | 0 | 0 | 31 |
 
 ## In progress
@@ -20,10 +20,11 @@
 - A: nothing ready
 - B: nothing ready
 - C: nothing ready
-- D: D-W1-01 - AEAD and key schedule with known-answer tests
+- D: D-W1-02 - asyncio UDP echo proof of concept
 - E: E-W1-01 - Virtual clock and scheduler
 
 ## Recently finished
+- D-W1-01 - AEAD and key schedule with known-answer tests (2026-11-26 14:47:32)
 - C-W1-03 - Design note for loss and PTO timers (2026-11-26 14:39:28)
 - C-W1-02 - Sent-packet map (2026-11-26 13:28:10)
 - C-W1-01 - RTT estimator (2026-11-26 13:21:15)
@@ -38,4 +39,3 @@
 - A-W1-07 - Header and packet codec (2026-11-25 22:15:22)
 - A-W1-06 - Varint codec (2026-11-25 17:01:33)
 - A-W1-05 - errors.py check and package exports (2026-11-25 16:47:47)
-- A-W1-04 - CODEOWNERS and team setup (human steps inside) (2026-11-25 16:14:39)

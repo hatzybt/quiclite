@@ -27,11 +27,11 @@ class RecvStream:
             raise ProtocolError("stream FIN is behind already delivered data")
         if end > self.read_offset + self.window:
             raise ReceiveWindowExceeded("stream frame does not fit the receive window")
-        if fin and self.final_size is None:
-            self.final_size = end
         start = max(offset, self.read_offset)
         if start < end:
             self._store(start, data[start - offset:])
+        if fin and self.final_size is None:
+            self.final_size = end
 
     def read(self) -> tuple[bytes, bool]:
         """Return contiguous bytes from read_offset and the FIN flag exactly once."""

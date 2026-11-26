@@ -1,4 +1,4 @@
-# Progress report (generated 2026-11-26 12:53:08 - do not edit by hand)
+# Progress report (generated 2026-11-26 13:05:22 - do not edit by hand)
 
 **Overall: 14 / 114 required tasks done (12 %)**
 
@@ -24,7 +24,7 @@
 - E: E-W1-01 - Virtual clock and scheduler
 
 ## Recently finished
-- B-W1-02 - RecvStream with offset reassembly (2026-11-26 12:53:08)
+- B-W1-02 - RecvStream with offset reassembly (2026-11-26 13:05:22)
 - B-W1-01 - SendStream (2026-11-26 12:33:56)
 - A-W1-12 - Connection stub that exchanges PING (2026-11-26 12:13:06)
 - A-W1-11 - Freeze the contracts (2026-11-26 12:08:56)

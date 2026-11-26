@@ -683,3 +683,32 @@ _Finished: 2026-11-26 12:53:08_
    Expected: `Success: no issues found in 22 source files`, then ruff/mypy/imports OK and `162 passed`.
 
 ---
+
+## B-W1-02 - RecvStream with offset reassembly
+_Finished: 2026-11-26 13:05:22_
+
+**Files**
+- src/quiclite/core/streams/recv_stream.py: implemented `RecvStream` with a sorted list of non-overlapping `(start, bytes)` segments, overlap checking, trimming and merging; review fix defers the `final_size` assignment until `_store` succeeds.
+- tests/unit/streams/test_recv_stream.py: new file, 11 unit tests for ordering, duplicates, overlaps, errors, FIN and the receive window, including the review regression test.
+- progress/reviews/B-W1-02-review.md: written in the reviewer pass; its required change is applied here.
+- progress/journal/B-W1-02.md: filled in the journal (created by the helper script).
+
+**What to do**
+1. Read `docs/spec/03-algorithms.md` section 5 (the `RecvStream` part). Why: it defines `read_offset`, how overlaps/final size/window errors work and when the FIN is reported.
+2. Write the tests first in `tests/unit/streams/test_recv_stream.py`. Why: they pin down ordering, duplicate/overlap trimming, the three error cases, FIN-once and the window rule before any code exists.
+3. Run the tests and watch them fail:
+   ```
+   pytest tests/unit/streams/test_recv_stream.py -q
+   ```
+   Expected: `ImportError: cannot import name 'RecvStream'` because the class does not exist yet.
+4. Implement the class in `src/quiclite/core/streams/recv_stream.py`. Key idea: keep `_segments` as a sorted list of non-overlapping `(start, bytes)` pairs. `on_frame` first checks the final size and the window, then trims bytes before `read_offset`; `_store` compares every overlapping byte (different bytes -> `ProtocolError`) and rebuilds one merged segment for the new range plus any touching neighbours. `read` joins the segments that start exactly at `read_offset`, advances it, and flips `fin` once when `read_offset == final_size`.
+5. Run the tests again. Expected: `11 passed`.
+6. Run the type check and then everything:
+   ```
+   make types
+   make check
+   ```
+   Expected: `Success: no issues found in 22 source files`, then ruff/mypy/imports OK and `163 passed`.
+7. Review fix: add a test that feeds `on_frame(0, b"abc", False)` and then a conflicting FIN frame `on_frame(1, b"XYZ", True)`. Why: the review found that the rejected frame still changed `final_size` from `None` to `4`. Before the fix the assert `stream.final_size is None` fails; move `self.final_size = end` below the `self._store(...)` call so a `ProtocolError` leaves the stream unchanged, then rerun `pytest tests/unit/streams/test_recv_stream.py -q` and expect `11 passed`.
+
+---

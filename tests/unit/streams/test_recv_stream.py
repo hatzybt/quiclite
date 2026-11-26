@@ -51,6 +51,15 @@ def test_overlapping_frames_with_different_bytes_raise() -> None:
     assert stream.read() == (b"abcde", False)
 
 
+def test_rejected_fin_frame_does_not_change_final_size() -> None:
+    stream = RecvStream(0, 100)
+    stream.on_frame(0, b"abc", False)
+    with pytest.raises(ProtocolError):
+        stream.on_frame(1, b"XYZ", True)
+    assert stream.final_size is None
+    assert stream.read() == (b"abc", False)
+
+
 def test_two_different_final_sizes_raise() -> None:
     stream = RecvStream(0, 100)
     stream.on_frame(0, b"abc", True)

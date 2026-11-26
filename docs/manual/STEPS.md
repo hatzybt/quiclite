@@ -840,3 +840,31 @@ _Finished: 2026-11-26 13:09:41_
 5. Why this works: `_make_chunks` partitions the byte string into contiguous pieces, then extends each piece backwards/forwards to create overlaps, optionally appends duplicate slices, and uses `st.permutations` to shuffle. Because every chunk is a slice of the same original bytes, overlapping chunks always agree, so `RecvStream.on_frame` never raises `ProtocolError`. The window of 10000 is bigger than the maximum 5000-byte stream, so no frame is rejected by `ReceiveWindowExceeded`. Only chunks ending at the last byte carry `fin=True`; the second property drops every chunk that reaches past the chosen gap, so no FIN frame is ever fed and `read()` stops at the gap.
 
 ---
+
+## C-W1-01 - RTT estimator
+_Finished: 2026-11-26 13:21:15_
+
+**Files**
+- src/quiclite/core/recovery/rtt.py: replaced the stub with `RttEstimator` (state attributes, constructor with initial 0.333 / 0.1665 values, and `update()` with the spec's first-sample and later-sample formulas)
+- tests/unit/recovery/test_rtt.py: new file with 6 hand-computed tests (initial state, first sample, second sample, ack_delay cap, no subtraction below min_rtt, min_rtt decreasing)
+
+**What to do**
+1. Read `docs/spec/03-algorithms.md`, section 6, steps 1 and 2. Why: those are the exact formulas; do not invent different RTT math.
+2. In `src/quiclite/core/recovery/rtt.py`, keep the module docstring and `from __future__ import annotations`, add `K_INITIAL_RTT = 0.333`, then write `class RttEstimator` with annotated attributes `latest_rtt`, `min_rtt`, `smoothed_rtt`, `rttvar`, `has_sample`. Why: mypy strict requires annotations, and the spec pins the starting values.
+3. In `__init__`, set `smoothed_rtt = K_INITIAL_RTT` (0.333), `rttvar = K_INITIAL_RTT / 2` (0.1665), `latest_rtt = 0.0`, `min_rtt = 0.0`, `has_sample = False`. Why: before the first sample the spec fixes smoothed_rtt and rttvar to these two numbers.
+4. In `update(latest, ack_delay, max_ack_delay)`, store `latest_rtt = latest`. If `has_sample` is False, set `min_rtt = smoothed_rtt = latest`, `rttvar = latest / 2`, `has_sample = True`, and return. Otherwise, in this exact order: `min_rtt = min(min_rtt, latest)`; `ack_delay = min(ack_delay, max_ack_delay)`; `adjusted = latest - ack_delay` if `latest >= min_rtt + ack_delay` else `adjusted = latest`; `rttvar = 3/4 * rttvar + 1/4 * abs(smoothed_rtt - adjusted)`; `smoothed_rtt = 7/8 * smoothed_rtt + 1/8 * adjusted`. Why: min_rtt must use the raw sample and be updated before the ack_delay comparison, otherwise a delayed ACK can be subtracted incorrectly.
+5. Work out the numbers on paper and write `tests/unit/recovery/test_rtt.py` with six tests. Check: initial state 0.333 / 0.1665; first sample 0.1 gives min = smoothed = 0.1, rttvar = 0.1/2 = 0.05; second sample 0.2 with ack_delay 0 gives min = 0.1, adjusted = 0.2, rttvar = 3/4*0.05 + 1/4*abs(0.1-0.2) = 0.0375 + 0.025 = 0.0625, smoothed = 7/8*0.1 + 1/8*0.2 = 0.0875 + 0.025 = 0.1125; cap test latest 0.2, ack_delay 0.1, max 0.01 gives adjusted = 0.19, smoothed = 0.11125, rttvar = 0.06; no-subtraction test latest 0.12, ack_delay 0.05 gives adjusted = 0.12, smoothed = 0.1025, rttvar = 0.0425; min_rtt test 0.1 then 0.05 gives min 0.05. Put each calculation in a comment. Why: hand numbers prove each rule, including the two easy-to-miss ack_delay rules, without copying someone else's code.
+6. From the repo root run the two gate commands below. Expected: `6 passed in 0.12s` then `Success: no issues found in 22 source files`, both with `[exit code 0]`. Why: these are the task's `Done when:` checks, and the helper records the real output.
+   ```
+   python scripts/agentkit.py run -- pytest tests/unit/recovery/test_rtt.py
+   python scripts/agentkit.py run -- make types
+   ```
+7. Why: `make types` is strict because `core/` is inside mypy's `files` list, so missing annotations or wrong types would fail the gate.
+8. Optional extra checks below. Expected: `All checks passed!`, `imports ok`, and `171 passed` (all exit 0). Why: this catches style problems, forbidden imports in `core/`, and regressions in other modules.
+   ```
+   python scripts/agentkit.py run -- make lint
+   python scripts/agentkit.py run -- make imports
+   python scripts/agentkit.py run -- make check
+   ```
+
+---

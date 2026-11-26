@@ -1,12 +1,12 @@
-# Progress report (generated 2026-11-26 13:09:41 - do not edit by hand)
+# Progress report (generated 2026-11-26 13:21:15 - do not edit by hand)
 
-**Overall: 15 / 114 required tasks done (13 %)**
+**Overall: 16 / 114 required tasks done (14 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
 | A | 12 | 0 | 0 | 23 |
 | B | 3 | 0 | 0 | 14 |
-| C | 0 | 0 | 0 | 17 |
+| C | 1 | 0 | 0 | 16 |
 | D | 0 | 0 | 0 | 14 |
 | E | 0 | 0 | 0 | 31 |
 
@@ -19,11 +19,12 @@
 ## Next ready task per role
 - A: nothing ready
 - B: nothing ready
-- C: C-W1-01 - RTT estimator
+- C: C-W1-02 - Sent-packet map
 - D: D-W1-01 - AEAD and key schedule with known-answer tests
 - E: E-W1-01 - Virtual clock and scheduler
 
 ## Recently finished
+- C-W1-01 - RTT estimator (2026-11-26 13:21:15)
 - B-W1-03 - Property tests for reassembly (R2) (2026-11-26 13:09:41)
 - B-W1-02 - RecvStream with offset reassembly (2026-11-26 13:05:22)
 - B-W1-01 - SendStream (2026-11-26 12:33:56)
@@ -38,4 +39,3 @@
 - A-W1-04 - CODEOWNERS and team setup (human steps inside) (2026-11-25 16:14:39)
 - A-W1-03 - CI workflow and the import-check script (2026-11-25 15:56:33)
 - A-W1-02 - Package tree and stub files (2026-11-25 14:49:32)
-- A-W1-01 - Project config files (2026-11-25 14:05:13)

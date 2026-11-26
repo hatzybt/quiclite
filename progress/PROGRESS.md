@@ -1,10 +1,10 @@
-# Progress report (generated 2026-11-26 12:08:56 - do not edit by hand)
+# Progress report (generated 2026-11-26 12:13:06 - do not edit by hand)
 
-**Overall: 11 / 114 required tasks done (9 %)**
+**Overall: 12 / 114 required tasks done (10 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
-| A | 11 | 0 | 0 | 24 |
+| A | 12 | 0 | 0 | 23 |
 | B | 0 | 0 | 0 | 17 |
 | C | 0 | 0 | 0 | 17 |
 | D | 0 | 0 | 0 | 14 |
@@ -17,13 +17,14 @@
 - none
 
 ## Next ready task per role
-- A: A-W1-12 - Connection stub that exchanges PING
+- A: nothing ready
 - B: B-W1-01 - SendStream
 - C: C-W1-01 - RTT estimator
 - D: D-W1-01 - AEAD and key schedule with known-answer tests
 - E: E-W1-01 - Virtual clock and scheduler
 
 ## Recently finished
+- A-W1-12 - Connection stub that exchanges PING (2026-11-26 12:13:06)
 - A-W1-11 - Freeze the contracts (2026-11-26 12:08:56)
 - A-W1-10 - Codec fuzz tests (R1) (2026-11-26 12:02:36)
 - A-W1-09 - Frame decoder (2026-11-26 11:47:22)

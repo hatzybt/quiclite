@@ -566,3 +566,66 @@ git tag --list contracts-v1
 Expected final output of the last command: `contracts-v1`.
 
 ---
+
+## A-W1-12 - Connection stub that exchanges PING
+_Finished: 2026-11-26 12:13:06_
+
+**Files**
+- src/quiclite/core/connection.py: implemented the minimal Connection (__init__, datagrams_to_send, receive_datagram, next_timeout, handle_timeout, next_event); other methods still raise NotImplementedError
+- tests/unit/test_connection_ping.py: new test file, 9 tests for the PING exchange and error counting
+- progress/journal/A-W1-12.md: this journal (written by the helper script and by me)
+- progress/status.json: task status (written by the helper script)
+
+**What to do**
+1. Go to the repository and start the task:
+   `python scripts/agentkit.py start A-W1-12`
+   Expected: `STARTED A-W1-12. Journal: progress/journal/A-W1-12.md`.
+2. Make a branch: `git switch -c a/A-W1-12`
+   Expected: `Switched to a new branch 'a/A-W1-12'`.
+3. Open `src/quiclite/core/connection.py`. Keep the class docstring and the
+   frozen method signatures. Fill in only:
+   - `__init__`: save `is_client`, `config`, `rng`, `qlog`; `self.cid =
+     rng.randbytes(8)` for the client and `b"\x00" * 8` for the server;
+     `self.stats = defaultdict(int)`; `self._next_pn = 0`; two flags
+     `self._received_packet = False` and `self._ping_sent = False`.
+     Why: a defaultdict returns 0 for counters nobody touched, as spec section 9
+     asks.
+   - `datagrams_to_send(now)`: if the client already pinged, return `[]`. If the
+     server has not received a packet yet or already pinged, return `[]`. Else
+     build `Header(flags=FLAG_HANDSHAKE, cid=self.cid, pn=self._next_pn)`, add 1
+     to `_next_pn`, and return `[encode_packet(header, encode_frame(PingFrame()))]`.
+   - `receive_datagram(data, now)`: `decode_packet(data)` inside `try`; on
+     `DecodeError` do `self.stats["decode_errors"] += 1` and return. On the
+     server's first valid packet, copy `self.cid = header.cid`. Set
+     `_received_packet = True`. If the flags are `FLAG_HANDSHAKE`, decode the
+     frames (bad frames: drop silently) and add 1 to
+     `self.stats["pings_received"]` for every `PingFrame`.
+   - `next_timeout` returns `None`, `handle_timeout` returns nothing,
+     `next_event` returns `None`. Leave `open_stream`, `send`, `close` raising
+     `NotImplementedError`.
+4. Create `tests/unit/test_connection_ping.py`. Build a client and a server with
+   `Config()` and `random.Random(1)`. Move `client.datagrams_to_send(0.0)[0]`
+   into `server.receive_datagram(...)`, then the server's reply back into the
+   client, and assert both have `stats["pings_received"] == 1`. Also assert each
+   side sends only one ping, the server copies the client's cid, and
+   `receive_datagram(b"not a quiclite packet", 0.0)` gives
+   `stats["decode_errors"] == 1`.
+5. Run the test: `pytest tests/unit/test_connection_ping.py`
+   Expected: `9 passed`.
+6. Run all checks: `make check`
+   Expected: ruff all checks passed, mypy success, imports ok, all tests pass
+   (143 passed on this run).
+
+Copy-paste version:
+
+```bash
+python scripts/agentkit.py start A-W1-12
+git switch -c a/A-W1-12
+# ... edit src/quiclite/core/connection.py and add the test file ...
+pytest tests/unit/test_connection_ping.py
+make check
+```
+
+Expected output of the pytest command: `9 passed`.
+
+---

@@ -1060,3 +1060,34 @@ python scripts/agentkit.py done E-W1-03
 9. Fill this journal (sections 1-5), then run `python scripts/agentkit.py done E-W1-03`, then `git add -A && git commit -m "E-W1-03: Simulation runner"`. Expected: `DONE` from the helper and a clean commit. Why: this records the work and closes the task.
 
 ---
+
+## E-W1-04 - G1 test: two Connection stubs exchange PING
+_Finished: 2026-11-26 15:56:15_
+
+**Files**
+- tests/sim/test_g1_ping.py: new G1 test with one parametrized case per seed (1, 2, 3). It builds a real client and server `Connection` stub, a `Scheduler`, two lossless `SimLink`s with 0.025 s delay, a `Simulation`, then runs until both `stats["pings_received"] >= 1` (max_time 1.0) and asserts success and the counters.
+- progress/journal/E-W1-04.md: filled in by me and by the helper script.
+- progress/status.json, docs/manual/STEPS.md, progress/PROGRESS.md: written automatically by the helper's `start`/`log`/`done` commands, not edited by hand.
+
+**What to do**
+Commands (run each one, in this order, from the repository root):
+
+```
+python scripts/agentkit.py start E-W1-04
+python scripts/agentkit.py run -- pytest tests/sim/test_g1_ping.py -q
+python scripts/agentkit.py run -- pytest tests/sim/test_g1_ping.py
+python scripts/agentkit.py run -- make check
+python scripts/agentkit.py done E-W1-04
+```
+
+1. Check the ground: `python --version` and `git status --short`. Expected: Python 3.14.x and a clean tree. Why: do not mix your work with someone else's changes.
+2. Create a branch: `git switch -c e/E-W1-04`. Why: keep this task's commit separate.
+3. Start the task: `python scripts/agentkit.py start E-W1-04`. Expected: `STARTED E-W1-04` and the task text. Why: this creates the journal and marks the task in progress.
+4. Read `tests/unit/test_connection_ping.py` only. It shows how to build the two stubs: `Connection(is_client=True/False, config=Config(), rng=random.Random(seed), now=0.0)`, and that a received PING is counted in `stats["pings_received"]`. Why: the G1 test must use the real stubs, not fakes.
+5. Write `tests/sim/test_g1_ping.py`: import `pytest`, `random`, `Connection`, `Config`, `Scheduler`, `SimLink` and `Simulation`. Add `@pytest.mark.parametrize("seed", [1, 2, 3])` to one test function. Inside it make one `Scheduler`, a client and a server `Connection` with `now=scheduler.now`, two `SimLink`s (both `delay=0.025`, `loss=0.0`, dummy `deliver=lambda data: None`), and a `Simulation(client, server, link_cs, link_sc, scheduler)`. Use a predicate returning `client.stats["pings_received"] >= 1 and server.stats["pings_received"] >= 1`; call `sim.run_until(predicate, max_time=1.0)` and assert it is True and both counters are at least 1. Why: the runner rewires each link's `deliver` to the other connection, so the client's first PING reaches the server at 0.025 s and the server's reply reaches the client at 0.05 s.
+6. Run `python scripts/agentkit.py run -- pytest tests/sim/test_g1_ping.py -q`. Expected: `...` then `[100%]`, exit code 0. Why: smallest test covering the new file.
+7. Run the exact `Done when:` command: `python scripts/agentkit.py run -- pytest tests/sim/test_g1_ping.py`. Expected: `3 passed in 0.11s`, exit code 0.
+8. Run `python scripts/agentkit.py run -- make check`. Expected: `All checks passed!`, `Success: no issues found in 22 source files`, `imports ok`, `208 passed in 46.72s`, exit code 0. Why: A-W1-01 is done, so the full check is required; do not fix other people's files if it fails.
+9. Fill this journal, run `python scripts/agentkit.py done E-W1-04`, then `git add -A && git commit -m "E-W1-04: G1 test: two Connection stubs exchange PING"` and push the new branch with `git push -u origin e/E-W1-04` (never force-push). Why: this records and shares the work.
+
+---

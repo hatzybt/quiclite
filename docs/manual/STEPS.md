@@ -1027,3 +1027,36 @@ _Finished: 2026-11-26 15:22:00_
    Expected: `6 passed in 0.13s`, `All checks passed!`, and from `make check` mypy clean, `imports ok`, `196 passed`. Why: the first two are the task gate; `make check` proves the new code broke nothing anywhere else.
 
 ---
+
+## E-W1-03 - Simulation runner
+_Finished: 2026-11-26 15:37:54_
+
+**Files**
+- tools/sim/runner.py: implemented `Simulation` with `client_events`/`server_events` lists, link rewiring to the peer connection at `scheduler.now`, the `run_until(predicate, max_time)` loop (pump datagrams, advance to the earliest scheduled delivery or timeout, handle it, drain events) and a 1000-iteration same-time watchdog.
+- tests/sim/test_sim_runner.py: new tests with a tiny `FakeConnection` that sends one datagram, counts received ones and can report events/timeouts; 9 tests cover both directions, timeouts, ties, event draining, max_time, no-work and the busy-loop watchdog.
+- progress/journal/E-W1-03.md: filled in by me and by the helper script.
+- progress/status.json, docs/manual/STEPS.md, progress/PROGRESS.md: written automatically by the helper's `start`/`log`/`done` commands, not edited by hand.
+
+**What to do**
+Commands (run each one, in this order, from the repository root):
+
+```
+python scripts/agentkit.py start E-W1-03
+python scripts/agentkit.py run -- pytest tests/sim/test_sim_runner.py -q
+python scripts/agentkit.py run -- make lint
+python scripts/agentkit.py run -- pytest tests/sim/test_sim_runner.py
+python scripts/agentkit.py run -- make check
+python scripts/agentkit.py done E-W1-03
+```
+
+1. Make sure the dependencies are done (`E-W1-01`, `E-W1-02`, `A-W1-12`) and create a branch: `git switch -c e/E-W1-03`. Why: the helper refuses to start when dependencies are missing, and a branch keeps the work separate.
+2. Start the task: `python scripts/agentkit.py start E-W1-03`. Expected: `STARTED E-W1-03` and the full task text. Why: this creates the journal and marks the task in progress.
+3. Write `tools/sim/runner.py`. `Simulation(client, server, link_cs, link_sc, scheduler)` stores the two connections, the two links and the scheduler; it sets `link_cs.deliver` to call `server.receive_datagram(data, scheduler.now)` and `link_sc.deliver` to call `client.receive_datagram(data, scheduler.now)`, so each datagram goes to the other side with the virtual time. `run_until(predicate, max_time)` loops: pump `datagrams_to_send(now)` on both connections through the matching link, drain `next_event()` into `client_events`/`server_events`, return True if `predicate(self)` holds, return False if `now > max_time`, then compute `next_time = min` of `scheduler.peek()`, `client.next_timeout()` and `server.next_timeout()` (ignoring None). If the scheduled delivery is at that time, call `scheduler.pop_next()` (it advances the clock and delivers). Otherwise schedule a small callback at `next_time` and `pop_next()` it; the callback calls `handle_timeout(t)` on whichever side(s) have a timer due. After each step, reset a counter when virtual time advanced, else add 1; at 1000 raise `RuntimeError("busy loop")`. Why: this is the whole loop the task asks for, and virtual time must never go backwards.
+4. Write `tests/sim/test_sim_runner.py` with a `FakeConnection` class: it returns one queued datagram from `datagrams_to_send(now)`, records `(data, now)` in `receive_datagram`, returns a settable `timeout` from `next_timeout`, appends `now` in `handle_timeout` and clears the timeout, and pops from a small event list in `next_event`. Build links with `SimLink(scheduler, random.Random(seed), lambda data: None, delay=0.25)`. Why: the runner must work with any Connection-like object, not only the real stub.
+5. Run `python scripts/agentkit.py run -- pytest tests/sim/test_sim_runner.py -q`. Expected: `.........` then `[100%]`, exit code 0. Why: this is the smallest test that covers the new code; use `run --` so the command and output are saved.
+6. Run `python scripts/agentkit.py run -- make lint`. If ruff reports `B023` on the timeout callback, bind the values as default arguments: `def fire(t: float = next_time, c_timeout: float | None = client_timeout, s_timeout: float | None = server_timeout) -> None:` and use those names in the body. Expected: `All checks passed!`, exit code 0. Why: the scheduler stores the callback, so it must capture the values from the current loop iteration.
+7. Run `python scripts/agentkit.py run -- pytest tests/sim/test_sim_runner.py` and `python scripts/agentkit.py run -- make lint` again (the two `Done when:` commands). Expected: `9 passed in 0.11s` and `All checks passed!`, both exit code 0.
+8. Run `python scripts/agentkit.py run -- make check`. Expected: ruff clean, `Success: no issues found in 22 source files`, `imports ok`, `205 passed in 48.01s`, exit code 0. Why: A-W1-01 is done, so the full check is required; do not fix other people's files if it fails.
+9. Fill this journal (sections 1-5), then run `python scripts/agentkit.py done E-W1-03`, then `git add -A && git commit -m "E-W1-03: Simulation runner"`. Expected: `DONE` from the helper and a clean commit. Why: this records the work and closes the task.
+
+---

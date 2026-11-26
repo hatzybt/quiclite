@@ -1,6 +1,6 @@
-# Progress report (generated 2026-11-26 15:22:00 - do not edit by hand)
+# Progress report (generated 2026-11-26 15:37:54 - do not edit by hand)
 
-**Overall: 22 / 114 required tasks done (19 %)**
+**Overall: 23 / 114 required tasks done (20 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
@@ -8,7 +8,7 @@
 | B | 3 | 0 | 0 | 14 |
 | C | 3 | 0 | 0 | 14 |
 | D | 2 | 0 | 0 | 12 |
-| E | 2 | 0 | 0 | 29 |
+| E | 3 | 0 | 0 | 28 |
 
 ## In progress
 - none
@@ -21,9 +21,10 @@
 - B: nothing ready
 - C: nothing ready
 - D: nothing ready
-- E: E-W1-03 - Simulation runner
+- E: E-W1-04 - G1 test: two Connection stubs exchange PING
 
 ## Recently finished
+- E-W1-03 - Simulation runner (2026-11-26 15:37:54)
 - E-W1-02 - Simulated link with seeded loss and delay (2026-11-26 15:22:00)
 - E-W1-01 - Virtual clock and scheduler (2026-11-26 15:15:27)
 - D-W1-02 - asyncio UDP echo proof of concept (2026-11-26 14:54:38)
@@ -38,4 +39,3 @@
 - A-W1-11 - Freeze the contracts (2026-11-26 12:08:56)
 - A-W1-10 - Codec fuzz tests (R1) (2026-11-26 12:02:36)
 - A-W1-09 - Frame decoder (2026-11-26 11:47:22)
-- A-W1-08 - Frame encoders (2026-11-25 23:54:20)

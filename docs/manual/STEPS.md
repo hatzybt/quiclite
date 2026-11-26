@@ -951,3 +951,24 @@ _Finished: 2026-11-26 14:47:32_
    Expected: `7 passed`; then ruff "All checks passed!", mypy "Success: no issues found in 22 source files", "imports ok", and `182 passed`. Why: `make check` is the project gate (lint + types + import check + all tests).
 
 ---
+
+## D-W1-02 - asyncio UDP echo proof of concept
+_Finished: 2026-11-26 14:54:38_
+
+**Files**
+- src/quiclite/io/echo_poc.py: new file with `EchoProtocol` (a `DatagramProtocol` that echoes every datagram back to its sender), `run_echo_server` (uses `loop.create_datagram_endpoint`), and `echo_once` (temporary connected client socket with a timeout).
+- tests/unit/crypto/test_echo_poc.py: new file with 2 tests that run under `asyncio.run` on 127.0.0.1 with port 0 and check that b"hello" and a 1200-byte payload echo back unchanged.
+
+**What to do**
+1. Read docs/agent/05-glossary.md (the UDP entry). Why: UDP sends independent datagrams with no delivery or order guarantee, so the echo server just handles one datagram at a time.
+2. Write src/quiclite/io/echo_poc.py. Define `EchoProtocol(asyncio.DatagramProtocol)` with `connection_made` saving the transport and `datagram_received(data, addr)` calling `transport.sendto(data, addr)`. Add `async def run_echo_server(host, port)` that awaits `loop.create_datagram_endpoint(EchoProtocol, local_addr=(host, port))` and returns the transport. Add `async def echo_once(addr, payload, timeout=2.0)` that connects a client endpoint to `addr`, sends the payload, and awaits a future resolved by the client protocol's `datagram_received`. Why: this proves the asyncio callback pattern before week 3 builds the real endpoint.
+3. Write tests/unit/crypto/test_echo_poc.py. Why: the tests pin the behaviour with real network I/O on loopback.
+4. Run the tests:
+   ```
+   python scripts/agentkit.py run -- pytest tests/unit/crypto/test_echo_poc.py
+   ```
+   Expected: `2 passed`. The helper starts the server with port 0, reads the chosen port from `transport.get_extra_info("sockname")`, and checks that b"hello" and a 1200-byte payload are echoed exactly.
+5. Run everything: `python scripts/agentkit.py run -- make check`. Expected: ruff/mypy/imports clean and `184 passed`. Why: this is the project gate, and ruff checks the new io file too.
+6. Key lesson: we never write a receive loop or a thread. The event loop calls `datagram_received(data, addr)` for us whenever a datagram arrives, and we reply through the transport. `endpoint.py` in week 3 follows this same protocol-callback model.
+
+---

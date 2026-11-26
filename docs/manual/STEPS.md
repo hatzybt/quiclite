@@ -896,3 +896,31 @@ _Finished: 2026-11-26 13:28:10_
    ```
 
 ---
+
+## C-W1-03 - Design note for loss and PTO timers
+_Finished: 2026-11-26 14:39:28_
+
+**Files**
+- docs/adr/0002-loss-and-pto-timers.md: new ADR created with the helper, then filled with the text timeline, the state-variable table, the 6 pto_count/loss_time situations and the 5 edge cases
+- progress/journal/C-W1-03.md: this journal (goal, file list, result, reproduce steps, step log)
+
+Note: progress/status.json is written by the helper script, not edited by hand. No code files were touched.
+
+**What to do**
+1. Read `docs/spec/03-algorithms.md` section 6 and the "Loss recovery" row of `docs/spec/00-original-plan.md`. Why: these are the only sources the task allows, and the spec wins if they disagree. Expected: you learn the formulas for loss_delay, pto_interval and the backoff cap.
+2. Create the file with the helper:
+   ```
+   python scripts/agentkit.py adr "loss and pto timers"
+   ```
+   Why: the helper picks the next number (0002), makes the slug and substitutes the date/title so no template placeholder is left. Expected: `Created docs/adr/0002-loss-and-pto-timers.md. Fill in every section.`
+3. Open `docs/adr/0002-loss-and-pto-timers.md` and replace every remaining template line. Write the timeline first (a packet at `t0`, its ACK at `t1`, a lost packet setting `loss_time` at `t3`, the loss timer at `t4`, then PTOs doubling to `2**6`). Why: a timeline makes the two clocks easy to see in order. Expected: one code block with real times and formulas from the spec.
+4. Add a table of every `Recovery` variable (`latest_rtt`, `min_rtt`, `smoothed_rtt`, `rttvar`, `sent_packets`, `bytes_in_flight`, `last_ack_eliciting_time`, `largest_acked`, `loss_time`, `pto_count`, `probe_needed`, `lost_pns`, `cwnd`, `ssthresh`, `recovery_start_time`, `max_ack_delay`) with meaning and unit, then the 6 reset/change situations and the 5 edge cases. Key idea: `pto_count` is reset only by an ACK that newly acknowledges packets, raised only by a PTO, and its exponent is capped at 6; `loss_time` is the earliest `time_sent + loss_delay` of a still-waiting packet and is cleared when none wait; `next_timeout()` returns `loss_time` before any PTO. Expected: four labelled lists that match the spec.
+5. Check the two Done-when commands:
+   ```
+   python scripts/agentkit.py run -- test -s docs/adr/0002-loss-and-pto-timers.md
+   python scripts/agentkit.py run -- grep -c "<title>" docs/adr/0002-loss-and-pto-timers.md
+   ```
+   Why: `test -s` proves the file exists and is non-empty; the grep proves no template title placeholder remains. Expected: exit 0 for the first, and the second prints `0` (grep itself returns exit 1 when there is no match, which is correct here).
+6. Since A-W1-01 is already done, run `python scripts/agentkit.py run -- make check`. Expected: ruff and mypy clean, imports ok, all tests pass.
+
+---

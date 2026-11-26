@@ -503,3 +503,66 @@ python scripts/agentkit.py run -- make check
 ```
 
 ---
+
+## A-W1-11 - Freeze the contracts
+_Finished: 2026-11-26 12:08:56_
+
+**Files**
+- tests/unit/test_contracts_frozen.py: new test; 17 contract-lock signature checks + 1 importability check
+- docs/spec/FROZEN.md: new freeze note (date, commit hash, frozen-signatures sentence)
+- progress/journal/A-W1-11.md: this journal (written by the helper script and by me)
+- progress/status.json: task status (written by the helper script)
+
+**What to do**
+1. Go to the repository and start the task:
+   `python scripts/agentkit.py start A-W1-11`
+   Expected: `STARTED A-W1-11. Journal: progress/journal/A-W1-11.md`.
+2. Make a branch: `git switch -c a/A-W1-11`
+   Expected: `Switched to a new branch 'a/A-W1-11'`.
+3. Read the contract-lock table at the end of `docs/spec/02-contracts.md`.
+   Every `- Class.method: a, b, c` line becomes one row of the list `CONTRACT_LOCK`
+   in `tests/unit/test_contracts_frozen.py`: `(Class, "method", ["a", "b", "c"])`.
+   Why: one Python list is the single copy of the table inside the test.
+4. Create `tests/unit/test_contracts_frozen.py` with:
+   - a parametrized test `test_frozen_signature` that calls
+     `inspect.signature(getattr(cls, method_name))`, keeps the parameter names
+     that are not `self`, and asserts they equal the table row;
+   - `test_public_names_are_importable`, which imports Connection, StreamManager,
+     Recovery, Handshake, PacketKeys, derive_keys, AckTracker, Config, SentPacket,
+     AckResult, HandshakeDone, StreamData, Closed and the six wire functions
+     (`encode_varint`, `decode_varint`, `encode_packet`, `decode_packet`,
+     `encode_frame`, `decode_frames`) and asserts each one is callable.
+   Why: an import at the top of the file fails loudly if a name was renamed.
+5. Run the test: `pytest tests/unit/test_contracts_frozen.py`
+   Expected: `18 passed` (17 signatures + 1 import test).
+6. Find the commit to freeze: `git rev-parse HEAD`
+   Expected (on this run): `f030d4be96a792990baade3177156ec6e8d7f89d`.
+7. Create `docs/spec/FROZEN.md` containing today's date, that commit hash and the
+   exact sentence: "Signatures are frozen. A change needs an ADR
+   (python scripts/agentkit.py adr) and a message to every caller."
+8. Run all checks: `make check`
+   Expected: ruff all checks passed, mypy success, imports ok, all tests pass
+   (134 passed on this run). Fix lint problems in your own files only.
+9. Create the tag: `git tag contracts-v1`
+   Then check it: `git tag --list contracts-v1`
+   Expected: `contracts-v1`. Do not push the tag unless the human says so.
+   Why: the tag marks the exact commit whose signatures are frozen, so anyone
+   can compare later work against it.
+
+Copy-paste version of the commands:
+
+```bash
+python scripts/agentkit.py start A-W1-11
+git switch -c a/A-W1-11
+# ... create tests/unit/test_contracts_frozen.py ...
+pytest tests/unit/test_contracts_frozen.py
+git rev-parse HEAD
+# ... create docs/spec/FROZEN.md with that date and hash ...
+make check
+git tag contracts-v1
+git tag --list contracts-v1
+```
+
+Expected final output of the last command: `contracts-v1`.
+
+---

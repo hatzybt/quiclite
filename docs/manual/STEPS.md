@@ -656,3 +656,30 @@ _Finished: 2026-11-26 12:33:56_
    Expected: `Success: no issues found in 22 source files`, then ruff/mypy/imports OK and `152 passed`.
 
 ---
+
+## B-W1-02 - RecvStream with offset reassembly
+_Finished: 2026-11-26 12:53:08_
+
+**Files**
+- src/quiclite/core/streams/recv_stream.py: implemented `RecvStream` with a sorted list of non-overlapping `(start, bytes)` segments, overlap checking, trimming and merging.
+- tests/unit/streams/test_recv_stream.py: new file, 10 unit tests for ordering, duplicates, overlaps, errors, FIN and the receive window.
+- progress/journal/B-W1-02.md: filled in the journal (created by the helper script).
+
+**What to do**
+1. Read `docs/spec/03-algorithms.md` section 5 (the `RecvStream` part). Why: it defines `read_offset`, how overlaps/final size/window errors work and when the FIN is reported.
+2. Write the tests first in `tests/unit/streams/test_recv_stream.py`. Why: they pin down ordering, duplicate/overlap trimming, the three error cases, FIN-once and the window rule before any code exists.
+3. Run the tests and watch them fail:
+   ```
+   pytest tests/unit/streams/test_recv_stream.py -q
+   ```
+   Expected: `ImportError: cannot import name 'RecvStream'` because the class does not exist yet.
+4. Implement the class in `src/quiclite/core/streams/recv_stream.py`. Key idea: keep `_segments` as a sorted list of non-overlapping `(start, bytes)` pairs. `on_frame` first checks the final size and the window, then trims bytes before `read_offset`; `_store` compares every overlapping byte (different bytes -> `ProtocolError`) and rebuilds one merged segment for the new range plus any touching neighbours. `read` joins the segments that start exactly at `read_offset`, advances it, and flips `fin` once when `read_offset == final_size`.
+5. Run the tests again. Expected: `10 passed`.
+6. Run the type check and then everything:
+   ```
+   make types
+   make check
+   ```
+   Expected: `Success: no issues found in 22 source files`, then ruff/mypy/imports OK and `162 passed`.
+
+---

@@ -1,11 +1,11 @@
-# Progress report (generated 2026-11-26 12:33:56 - do not edit by hand)
+# Progress report (generated 2026-11-26 12:53:08 - do not edit by hand)
 
-**Overall: 13 / 114 required tasks done (11 %)**
+**Overall: 14 / 114 required tasks done (12 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
 | A | 12 | 0 | 0 | 23 |
-| B | 1 | 0 | 0 | 16 |
+| B | 2 | 0 | 0 | 15 |
 | C | 0 | 0 | 0 | 17 |
 | D | 0 | 0 | 0 | 14 |
 | E | 0 | 0 | 0 | 31 |
@@ -18,12 +18,13 @@
 
 ## Next ready task per role
 - A: nothing ready
-- B: B-W1-02 - RecvStream with offset reassembly
+- B: B-W1-03 - Property tests for reassembly (R2)
 - C: C-W1-01 - RTT estimator
 - D: D-W1-01 - AEAD and key schedule with known-answer tests
 - E: E-W1-01 - Virtual clock and scheduler
 
 ## Recently finished
+- B-W1-02 - RecvStream with offset reassembly (2026-11-26 12:53:08)
 - B-W1-01 - SendStream (2026-11-26 12:33:56)
 - A-W1-12 - Connection stub that exchanges PING (2026-11-26 12:13:06)
 - A-W1-11 - Freeze the contracts (2026-11-26 12:08:56)

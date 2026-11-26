@@ -868,3 +868,31 @@ _Finished: 2026-11-26 13:21:15_
    ```
 
 ---
+
+## C-W1-02 - Sent-packet map
+_Finished: 2026-11-26 13:28:10_
+
+**Files**
+- src/quiclite/core/recovery/sent_packets.py: replaced the stub with `SentPackets`, a dict keyed by pn with add/pop/in_ranges/older_than_or_equal/__len__/any_ack_eliciting/values
+- tests/unit/recovery/test_sent_packets.py: new file with 4 tests (required 0..9 range/pop/older check plus empty map, ack-eliciting, values, and out-of-order insertion)
+
+**What to do**
+1. Read `docs/spec/02-contracts.md`, the frozen `SentPacket` block (pn, time_sent, size, ack_eliciting, frames, in_flight). Why: the map stores exactly this dataclass from `quiclite.core.interfaces`; do not change its fields.
+2. In `src/quiclite/core/recovery/sent_packets.py`, keep the docstring and `from __future__ import annotations`, then import `ValuesView` from `collections.abc` and `SentPacket` from `quiclite.core.interfaces`. Why: strict mypy needs real annotations for the dict view and the stored type.
+3. Write `class SentPackets` with `__init__` creating `self._packets: dict[int, SentPacket] = {}`. Python dictionaries keep insertion order, so entries stay ordered by pn when packets are added in send order.
+4. Add these methods: `add(pkt)` stores `self._packets[pkt.pn] = pkt`; `pop(pn)` returns `self._packets.pop(pn, None)`; `in_ranges(ranges)` collects packets where `any(start <= pkt.pn <= end for start, end in ranges)` and returns them `sorted(..., key=lambda pkt: pkt.pn)`; `older_than_or_equal(pn)` collects `pkt.pn <= pn` and returns them sorted the same way; `__len__` returns `len(self._packets)`; `any_ack_eliciting()` returns `any(pkt.ack_eliciting for pkt in self._packets.values())`; `values()` returns `self._packets.values()`. Why: ranges are inclusive, and sorting makes results deterministic even if packets were added out of order; `pop` returning None for a missing pn is part of the contract.
+5. Write `tests/unit/recovery/test_sent_packets.py`. Build packets with `SentPacket(pn=pn, time_sent=float(pn), size=100, ack_eliciting=True, frames=[])`. Add packets 0..9 and assert `[pkt.pn for pkt in packets.in_ranges(((7, 9), (2, 3)))] == [2, 3, 7, 8, 9]`. Then `pop(2)` and assert it returns that packet, `len(packets) == 9`, and `[pkt.pn for pkt in packets.older_than_or_equal(4)] == [0, 1, 3, 4]`. Add extra tests for an empty map, `any_ack_eliciting`, `values`, and out-of-order insertion. Why: the range result is ascending even though the ranges were given in the opposite order, and pop must remove the entry before the final check.
+6. From the repo root run the two gate commands below. Expected: `4 passed` then `Success: no issues found in 22 source files`, both with `[exit code 0]`. Why: these are the task's `Done when:` checks and the helper records the real output.
+   ```
+   python scripts/agentkit.py run -- pytest tests/unit/recovery/test_sent_packets.py
+   python scripts/agentkit.py run -- make types
+   ```
+7. Why: `make types` matters because `core/` is in mypy's strict `files` list, so an unannotated method would fail the gate.
+8. Optional extra checks below. Expected: `All checks passed!`, `imports ok`, and `175 passed` (all exit 0). Why: this catches style problems, forbidden imports in `core/`, and regressions elsewhere.
+   ```
+   python scripts/agentkit.py run -- make lint
+   python scripts/agentkit.py run -- make imports
+   python scripts/agentkit.py run -- make check
+   ```
+
+---

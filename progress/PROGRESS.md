@@ -1,12 +1,12 @@
-# Progress report (generated 2026-11-26 13:21:15 - do not edit by hand)
+# Progress report (generated 2026-11-26 13:28:10 - do not edit by hand)
 
-**Overall: 16 / 114 required tasks done (14 %)**
+**Overall: 17 / 114 required tasks done (14 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
 | A | 12 | 0 | 0 | 23 |
 | B | 3 | 0 | 0 | 14 |
-| C | 1 | 0 | 0 | 16 |
+| C | 2 | 0 | 0 | 15 |
 | D | 0 | 0 | 0 | 14 |
 | E | 0 | 0 | 0 | 31 |
 
@@ -19,11 +19,12 @@
 ## Next ready task per role
 - A: nothing ready
 - B: nothing ready
-- C: C-W1-02 - Sent-packet map
+- C: C-W1-03 - Design note for loss and PTO timers
 - D: D-W1-01 - AEAD and key schedule with known-answer tests
 - E: E-W1-01 - Virtual clock and scheduler
 
 ## Recently finished
+- C-W1-02 - Sent-packet map (2026-11-26 13:28:10)
 - C-W1-01 - RTT estimator (2026-11-26 13:21:15)
 - B-W1-03 - Property tests for reassembly (R2) (2026-11-26 13:09:41)
 - B-W1-02 - RecvStream with offset reassembly (2026-11-26 13:05:22)
@@ -38,4 +39,3 @@
 - A-W1-05 - errors.py check and package exports (2026-11-25 16:47:47)
 - A-W1-04 - CODEOWNERS and team setup (human steps inside) (2026-11-25 16:14:39)
 - A-W1-03 - CI workflow and the import-check script (2026-11-25 15:56:33)
-- A-W1-02 - Package tree and stub files (2026-11-25 14:49:32)

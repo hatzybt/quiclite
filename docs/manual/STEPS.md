@@ -629,3 +629,30 @@ make check
 Expected output of the pytest command: `9 passed`.
 
 ---
+
+## B-W1-01 - SendStream
+_Finished: 2026-11-26 12:33:56_
+
+**Files**
+- src/quiclite/core/streams/send_stream.py: implemented `SendStream` with sorted, merged `[start, end)` pending/acked range lists and separate FIN state.
+- tests/unit/streams/test_send_stream.py: new file, 9 unit tests for chunking, loss, acks, FIN and `is_finished`.
+- progress/journal/B-W1-01.md: filled in the journal (created by the helper script).
+
+**What to do**
+1. Read `docs/spec/03-algorithms.md` section 5 ("Streams", the `SendStream` and FIN part). Why: it defines the pending/acked ranges, what `pop` returns and when the FIN travels.
+2. Write the tests first in `tests/unit/streams/test_send_stream.py`. Why: they pin down the required behavior before any code exists (chunks 4/4/2, lost range first, acked range not re-queued, write after FIN, empty FIN, lost FIN, `is_finished`).
+3. Run the tests and watch them fail:
+   ```
+   pytest tests/unit/streams/test_send_stream.py -q
+   ```
+   Expected: `ImportError: cannot import name 'SendStream'` because the class does not exist yet.
+4. Implement the class in `src/quiclite/core/streams/send_stream.py`. Key idea: keep all bytes in `_data`; keep `_pending` and `_acked` as sorted lists of `[start, end)` pairs that are merged when a range is inserted; `pop` takes from the first pending range and sets `fin=True` only when the chunk ends at `final_size`; if no data is pending but the FIN is, return `(final_size, b"", True)`; `on_lost` first subtracts the acked ranges and then re-queues only what is left.
+5. Run the tests again. Expected: `9 passed`.
+6. Run the type check and then everything:
+   ```
+   make types
+   make check
+   ```
+   Expected: `Success: no issues found in 22 source files`, then ruff/mypy/imports OK and `152 passed`.
+
+---

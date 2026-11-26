@@ -4,7 +4,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from quiclite.wire.varint import encode_varint
+from quiclite.wire.errors import DecodeError
+from quiclite.wire.varint import decode_varint, encode_varint
 
 
 @dataclass(frozen=True)
@@ -112,7 +113,69 @@ def encode_frame(frame: Frame) -> bytes:
 
 def decode_frames(buf: bytes) -> list[Frame]:
     """Raises DecodeError on any malformed input."""
-    raise NotImplementedError
+    frames: list[Frame] = []
+    pos = 0
+    end = len(buf)
+    while pos < end:
+        type_byte = buf[pos]
+        pos += 1
+        if type_byte == 0x00:
+            # Collapse a whole run of padding bytes into one frame.
+            start = pos - 1
+            while pos < end and buf[pos] == 0x00:
+                pos += 1
+            frames.append(PaddingFrame(pos - start))
+        elif type_byte == 0x01:
+            frames.append(PingFrame())
+        elif type_byte == 0x02:
+            largest, pos = decode_varint(buf, pos)
+            delay_us, pos = decode_varint(buf, pos)
+            count, pos = decode_varint(buf, pos)
+            if not 1 <= count <= _ACK_MAX_RANGES:
+                raise DecodeError(f"ACK count must be 1..{_ACK_MAX_RANGES}, got {count}")
+            ranges: list[tuple[int, int]] = []
+            previous_start: int | None = None
+            for _ in range(count):
+                start, pos = decode_varint(buf, pos)
+                range_end, pos = decode_varint(buf, pos)
+                if start > range_end:
+                    raise DecodeError(f"ACK range start {start} is after its end {range_end}")
+                if previous_start is not None and range_end >= previous_start - 1:
+                    raise DecodeError("ACK ranges must be newest first with a gap between them")
+                ranges.append((start, range_end))
+                previous_start = start
+            if ranges[0][1] != largest:
+                raise DecodeError("ACK largest must equal the newest range end")
+            frames.append(AckFrame(largest, delay_us, tuple(ranges)))
+        elif type_byte == 0x06:
+            offset, pos = decode_varint(buf, pos)
+            length, pos = decode_varint(buf, pos)
+            if length > end - pos:
+                raise DecodeError(f"CRYPTO length {length} is larger than the bytes left")
+            frames.append(CryptoFrame(offset, buf[pos : pos + length]))
+            pos += length
+        elif type_byte in (0x08, 0x09):
+            stream_id, pos = decode_varint(buf, pos)
+            offset, pos = decode_varint(buf, pos)
+            length, pos = decode_varint(buf, pos)
+            if length > end - pos:
+                raise DecodeError(f"STREAM length {length} is larger than the bytes left")
+            frames.append(
+                StreamFrame(stream_id, offset, buf[pos : pos + length], fin=type_byte == 0x09)
+            )
+            pos += length
+        elif type_byte == 0x1C:
+            error_code, pos = decode_varint(buf, pos)
+            reason_len, pos = decode_varint(buf, pos)
+            if reason_len > end - pos:
+                raise DecodeError(f"CONNECTION_CLOSE reason_len {reason_len} is too large")
+            # Bad UTF-8 is not fatal: the spec says decode with errors="replace".
+            reason = buf[pos : pos + reason_len].decode("utf-8", errors="replace")
+            frames.append(CloseFrame(error_code, reason))
+            pos += reason_len
+        else:
+            raise DecodeError(f"unknown frame type 0x{type_byte:02x}")
+    return frames
 
 
 def encoded_size(frame: Frame) -> int:

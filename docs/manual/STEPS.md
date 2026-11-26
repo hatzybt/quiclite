@@ -452,3 +452,31 @@ _Finished: 2026-11-25 23:54:20_
    `All checks passed!`, `imports ok` and `94 passed`.
 
 ---
+
+## A-W1-09 - Frame decoder
+_Finished: 2026-11-26 11:47:22_
+
+**Files**
+- src/quiclite/wire/frames.py: implemented `decode_frames` (imports `decode_varint` and `DecodeError`); parses every frame type, collapses padding runs, validates ACK ranges, checks lengths before slicing.
+- tests/unit/wire/test_frames_decode.py: new tests for round trips, padding collapse, ordering, unknown type, truncation, broken ACK ranges and invalid UTF-8 close reason.
+- progress/journal/A-W1-09.md: this journal.
+- progress/status.json: written by the helper script.
+
+**What to do**
+1. Check you are on the right branch: `git branch --show-current` should print `a/A-W1-09`. If not, run `git switch a/A-W1-09`.
+2. Read spec section 5 (`docs/spec/01-wire-format.md`) so you know each type byte and field order.
+3. Open `src/quiclite/wire/frames.py` and look at `decode_frames`. It keeps a `pos` cursor, reads one type byte, then uses `decode_varint(buf, pos)` for every number. Before slicing `length` bytes it checks `length > end - pos` and raises `DecodeError`, so it never reads past the buffer.
+4. Run only the decoder tests. Expected: all tests pass, exit code 0.
+5. Run all wire tests. Expected: 110 passed, exit 0.
+6. Run the type checker. Expected: `Success: no issues found in 22 source files`, exit 0.
+7. Run the full gate. Expected: ruff/mypy/imports pass and 113 tests pass, exit 0.
+
+```bash
+git branch --show-current
+python scripts/agentkit.py run -- pytest tests/unit/wire/test_frames_decode.py -q
+python scripts/agentkit.py run -- pytest tests/unit/wire -q
+python scripts/agentkit.py run -- make types
+python scripts/agentkit.py run -- make check
+```
+
+---

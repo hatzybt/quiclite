@@ -1432,3 +1432,28 @@ Expected: 4 passed; 19 passed; "Success: no issues found in 22 source files"; ru
 Why: these commands prove the implementation matches the spec, does not break earlier work, and passes the repository's lint, type, import and full test gates.
 
 ---
+
+## C-W2-03 - PTO: on_timeout and next_timeout
+_Finished: 2026-11-27 10:48:48_
+
+**Files**
+- src/quiclite/core/recovery/loss.py: added `MAX_PTO_BACKOFF_EXP = 6`; implemented `next_timeout()` with loss-timer priority, the no-in-flight case and the PTO deadline; replaced the PTO `NotImplementedError` in `on_timeout(now)` with `pto_count += 1`, `probe_needed = True`, `return []`.
+- tests/unit/recovery/test_recovery_pto.py: new file with 5 tests covering the no-timer case, the initial base interval (1.024 s), PTO doubling, loss-timer priority and the ACK reset of `pto_count`.
+
+**What to do**
+1. From the repo root, switch to the task branch: `git switch c/C-W2-03`.
+2. Read the rules: `sed -n '56,68p' docs/spec/03-algorithms.md`. Step 6 is `next_timeout()`; step 7 is `on_timeout(now)`.
+3. Open `src/quiclite/core/recovery/loss.py`. Find `MAX_PTO_BACKOFF_EXP = 6` near the other constants.
+4. Check `next_timeout()`: it returns `self.loss_time` if set; else `None` if `not self._sent.any_ack_eliciting()`; else `last_ack_eliciting_time + pto_interval * 2.0 ** min(self.pto_count, 6)`, with `pto_interval = smoothed_rtt + max(4 * rttvar, 0.001) + config.max_ack_delay`.
+5. Check `on_timeout(now)`: the loss-timer branch is first; otherwise `pto_count` grows by one, `probe_needed` becomes True and the method returns `[]`.
+6. Run these commands from the repo root:
+````text
+git switch c/C-W2-03
+python scripts/agentkit.py run -- pytest tests/unit/recovery/test_recovery_pto.py
+python scripts/agentkit.py run -- pytest tests/unit/recovery
+python scripts/agentkit.py run -- make check
+````
+Expected: `5 passed`, then `24 passed`, then ruff `All checks passed!`, mypy `Success: no issues found in 22 source files`, `imports ok`, `256 passed`. Every command exits 0.
+Why: the first command checks the new PTO behaviour, the second proves the earlier recovery tests still pass, and the third runs every repository gate (lint, types, import check, all tests).
+
+---

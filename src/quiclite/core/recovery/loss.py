@@ -13,6 +13,7 @@ _INITIAL_CWND = 10 * 1200
 K_PACKET_THRESHOLD = 3
 K_TIME_THRESHOLD = 9 / 8
 K_GRANULARITY = 0.001  # seconds
+MAX_PTO_BACKOFF_EXP = 6
 
 
 class Recovery:
@@ -111,11 +112,26 @@ class Recovery:
         """Time-threshold losses if loss_time is due; else a PTO (returns [], sets probe_needed)."""
         if self.loss_time is not None and self.loss_time <= now:
             return self.detect_lost(now)
-        # PTO branch (spec 03 section 6, step 7) arrives in task C-W2-03.
-        raise NotImplementedError
+        # spec 03 section 6, step 7: a PTO does not declare anything lost.
+        self.pto_count += 1
+        self.probe_needed = True
+        return []
 
     def next_timeout(self) -> float | None:
-        raise NotImplementedError
+        """Loss timer if armed, else the PTO deadline (spec 03 section 6, step 6)."""
+        if self.loss_time is not None:
+            return self.loss_time
+        if not self._sent.any_ack_eliciting():
+            return None
+        last_sent = self.last_ack_eliciting_time
+        if last_sent is None:
+            return None
+        pto_interval = (
+            self.smoothed_rtt
+            + max(4 * self._rtt.rttvar, K_GRANULARITY)
+            + self.config.max_ack_delay
+        )
+        return last_sent + pto_interval * 2.0 ** min(self.pto_count, MAX_PTO_BACKOFF_EXP)
 
     def can_send(self, size: int) -> bool:
         # Congestion control is connected in task C-W4-02; allow everything for now.

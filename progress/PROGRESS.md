@@ -1,12 +1,12 @@
-# Progress report (generated 2026-11-27 10:32:30 - do not edit by hand)
+# Progress report (generated 2026-11-27 10:48:48 - do not edit by hand)
 
-**Overall: 36 / 114 required tasks done (31 %)**
+**Overall: 37 / 114 required tasks done (32 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
 | A | 14 | 0 | 0 | 21 |
 | B | 8 | 0 | 0 | 9 |
-| C | 5 | 0 | 0 | 12 |
+| C | 6 | 0 | 0 | 11 |
 | D | 2 | 0 | 0 | 12 |
 | E | 7 | 0 | 0 | 24 |
 
@@ -19,11 +19,12 @@
 ## Next ready task per role
 - A: nothing ready
 - B: nothing ready
-- C: C-W2-03 - PTO: on_timeout and next_timeout
+- C: nothing ready
 - D: D-W2-01 - Handshake client side and message parsing
 - E: E-W2-01 - Reorder, duplication, jitter
 
 ## Recently finished
+- C-W2-03 - PTO: on_timeout and next_timeout (2026-11-27 10:48:48)
 - C-W2-02 - Packet and time threshold loss detection (2026-11-27 10:32:30)
 - B-W2-99 - Pair test of manager send and receive (2026-11-27 10:26:01)
 - B-W2-04 - Acked and lost routing, FIN retransmit (2026-11-27 09:54:18)
@@ -38,4 +39,3 @@
 - E-W1-05 - Check netem on this machine (human steps inside) (2026-11-26 16:32:27)
 - E-W1-04 - G1 test: two Connection stubs exchange PING (2026-11-26 15:56:15)
 - E-W1-03 - Simulation runner (2026-11-26 15:37:54)
-- E-W1-02 - Simulated link with seeded loss and delay (2026-11-26 15:22:00)

@@ -20,38 +20,55 @@ class Handshake:
     def __init__(self, is_client: bool, rng: Rng) -> None:
         self._is_client = is_client
         self._private = X25519PrivateKey.from_private_bytes(rng.randbytes(KEY_LEN))
-        self._client_pub = self._private.public_key().public_bytes(
-            Encoding.Raw, PublicFormat.Raw
-        )
-        self._server_pub: bytes | None = None
+        self._my_pub = self._private.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+        self._peer_pub: bytes | None = None
+        self._server_hello_frame: CryptoFrame | None = None
         self._keys: PacketKeys | None = None
 
     def start(self) -> list[CryptoFrame]:
         """Client: returns [ClientHello]. Server: returns []."""
         if self._is_client:
-            return [CryptoFrame(0, bytes([CLIENT_HELLO]) + self._client_pub)]
+            return [CryptoFrame(0, bytes([CLIENT_HELLO]) + self._my_pub)]
         return []
 
     def on_crypto(self, frame: CryptoFrame) -> list[CryptoFrame]:
         """Returns frames to send back ([] when nothing to send). Idempotent for repeated hellos."""
-        if not self._is_client:
-            raise NotImplementedError("server side of the handshake is task D-W2-02")
-        return self._on_server_hello(frame)
+        if self._is_client:
+            return self._on_server_hello(frame)
+        return self._on_client_hello(frame)
+
+    @staticmethod
+    def _parse_hello(data: bytes, expected_type: int) -> bytes:
+        if len(data) != HELLO_LEN or data[0] != expected_type:
+            raise ProtocolError("malformed handshake hello")
+        return data[1:]
+
+    def _shared_secret(self, peer_pub: bytes) -> bytes:
+        return self._private.exchange(X25519PublicKey.from_public_bytes(peer_pub))
 
     def _on_server_hello(self, frame: CryptoFrame) -> list[CryptoFrame]:
-        data = frame.data
-        if len(data) != HELLO_LEN or data[0] != SERVER_HELLO:
-            raise ProtocolError("malformed ServerHello")
-        server_pub = data[1:]
-
-        if self._server_pub is not None:
-            # A repeated hello must not change state or keys.
+        server_pub = self._parse_hello(frame.data, SERVER_HELLO)
+        if self._peer_pub is not None:
+            # A repeated (or later) ServerHello must not change state or keys.
             return []
 
-        self._server_pub = server_pub
-        shared = self._private.exchange(X25519PublicKey.from_public_bytes(server_pub))
-        self._keys = derive_keys(shared, self._client_pub, server_pub, True)
+        self._peer_pub = server_pub
+        self._keys = derive_keys(self._shared_secret(server_pub), self._my_pub, server_pub, True)
         return []
+
+    def _on_client_hello(self, frame: CryptoFrame) -> list[CryptoFrame]:
+        client_pub = self._parse_hello(frame.data, CLIENT_HELLO)
+        if self._peer_pub is not None:
+            if client_pub == self._peer_pub:
+                # Repair a lost ServerHello by sending the exact same frame again.
+                assert self._server_hello_frame is not None
+                return [self._server_hello_frame]
+            return []
+
+        self._peer_pub = client_pub
+        self._keys = derive_keys(self._shared_secret(client_pub), client_pub, self._my_pub, False)
+        self._server_hello_frame = CryptoFrame(0, bytes([SERVER_HELLO]) + self._my_pub)
+        return [self._server_hello_frame]
 
     @property
     def keys(self) -> PacketKeys | None:

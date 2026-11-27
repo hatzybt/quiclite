@@ -1493,3 +1493,38 @@ _Finished: 2026-11-27 10:54:07_
 8. Key idea: the handshake is a pure state machine driven by CRYPTO frame bytes and injected randomness, so it never reads time, sockets or OS randomness. The client keeps its X25519 private key and public bytes, emits `0x01 || pub` once, and on a well-formed `0x02 || server_pub` performs an X25519 exchange and calls `derive_keys` to get four HKDF-derived keys, with `send` on one side equal to `recv` on the other. Repeated hellos return `[]` without touching stored keys; malformed bytes raise `ProtocolError`. The specs (03 section 2, 01 section 9) pin the message bytes and key schedule, and a seeded `random.Random` makes tests deterministic without any network or secrets.
 
 ---
+
+## D-W2-02 - Handshake server side and idempotence
+_Finished: 2026-11-27 11:53:21_
+
+**Files**
+- src/quiclite/core/crypto/handshake.py: added the server half of `on_crypto`: parse a ClientHello (`0x01 || 32 bytes`), derive crossed keys immediately with `derive_keys(..., False)`, answer with `[CryptoFrame(0, b"\x02" + server_pub)]`, return that exact same frame for an identical repeated ClientHello and `[]` for a different one; factored hello parsing and X25519 exchange into small helpers and renamed `_client_pub` to `_my_pub` so the name is correct for both roles.
+- tests/unit/crypto/test_handshake_pair.py: new pair tests that exchange frames to completion, check crossed keys and seal/open in both directions, check duplicate and different ClientHellos, and check `ProtocolError` on five garbage payloads.
+
+**What to do**
+1. Read docs/spec/03-algorithms.md section 2, steps 5 to 7. Why: it fixes the message bytes, who sends what, and the idempotence rule for a repeated ClientHello.
+2. Create a branch and start the task:
+   ```
+   git switch -c d/D-W2-02
+   python scripts/agentkit.py start D-W2-02
+   ```
+   Expected: a new journal at progress/journal/D-W2-02.md and status `in_progress`.
+3. Open `src/quiclite/core/crypto/handshake.py`. In `__init__`, store the local public key in `_my_pub`, add `_peer_pub = None` and `_server_hello_frame = None`. In `on_crypto`, dispatch to `_on_server_hello` when `is_client`, else to `_on_client_hello`. Why: both roles now share one entry point and the peer key is tracked separately from our own.
+4. Implement the server helper. Key idea: validate `data` is exactly 33 bytes with first byte `0x01` (else `raise ProtocolError`), extract the client public key, and if `_peer_pub` is already set return the stored ServerHello frame only for an identical key, otherwise `[]`. On the first hello, exchange against that public key, call `derive_keys(shared, client_pub, self._my_pub, False)`, remember the peer key, build `CryptoFrame(0, b"\x02" + self._my_pub)`, store and return it. Expected: server keys are non-None as soon as the ClientHello is accepted; a duplicate gets the very same frame object back.
+5. Write `tests/unit/crypto/test_handshake_pair.py`. Build `Handshake(True, random.Random(1))` and `Handshake(False, random.Random(2))`, pass the client's `start()` frames to the server and its replies back to the client in a loop until nothing is left. Assert both `keys` are non-None, `client.keys.send_key == server.keys.recv_key` and the reverse (also the IVs), and that a frame sealed by one side opens on the other (plus a wrong-pn `AuthError`). Feed the same ClientHello twice and assert the returned frame is the same object; feed a ClientHello from `random.Random(3)` and assert `[]` with unchanged keys. Parametrize bad payloads (`b""`, 31- and 33-byte keys, first byte `0x02` or `0x03`) and assert `ProtocolError` with `keys is None`.
+6. Run the checks with the helper so they are recorded:
+   ```
+   python scripts/agentkit.py run -- pytest tests/unit/crypto
+   python scripts/agentkit.py run -- make check
+   ```
+   Expected: `27 passed in 0.25s`, exit 0; then ruff ok, mypy success on 22 files, imports ok, `274 passed`, exit 0.
+7. Close and commit:
+   ```
+   python scripts/agentkit.py done D-W2-02
+   git add -A
+   git commit -m "D-W2-02: Handshake server side and idempotence"
+   ```
+   Expected: `DONE D-W2-02. Manual updated: docs/manual/STEPS.md`, then a commit. Why: the helper writes status.json and the manual; never edit those by hand.
+8. The whole handshake is a pure state machine: randomness and bytes come in as arguments, no sockets or clock are used. Both sides derive the same four HKDF keys from the same X25519 shared secret, with salt `client_pub || server_pub`, so one side's send key is the other's receive key. Replaying the first hello is cheap and safe because the server remembers the exact frame it already sent.
+
+---

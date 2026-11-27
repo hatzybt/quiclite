@@ -1,13 +1,13 @@
-# Progress report (generated 2026-11-27 10:54:07 - do not edit by hand)
+# Progress report (generated 2026-11-27 11:53:21 - do not edit by hand)
 
-**Overall: 38 / 114 required tasks done (33 %)**
+**Overall: 39 / 114 required tasks done (34 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
 | A | 14 | 0 | 0 | 21 |
 | B | 8 | 0 | 0 | 9 |
 | C | 6 | 0 | 0 | 11 |
-| D | 3 | 0 | 0 | 11 |
+| D | 4 | 0 | 0 | 10 |
 | E | 7 | 0 | 0 | 24 |
 
 ## In progress
@@ -17,13 +17,14 @@
 - none
 
 ## Next ready task per role
-- A: nothing ready
+- A: A-W2-02 - Connection receive path (plaintext)
 - B: nothing ready
 - C: nothing ready
-- D: D-W2-02 - Handshake server side and idempotence
+- D: nothing ready
 - E: E-W2-01 - Reorder, duplication, jitter
 
 ## Recently finished
+- D-W2-02 - Handshake server side and idempotence (2026-11-27 11:53:21)
 - D-W2-01 - Handshake client side and message parsing (2026-11-27 10:54:07)
 - C-W2-03 - PTO: on_timeout and next_timeout (2026-11-27 10:48:48)
 - C-W2-02 - Packet and time threshold loss detection (2026-11-27 10:32:30)
@@ -38,4 +39,3 @@
 - A-W1-99 - Gate G1 (2026-11-27 08:56:28)
 - E-W1-06 - Python throughput ceiling (2026-11-27 08:50:49)
 - E-W1-05 - Check netem on this machine (human steps inside) (2026-11-26 16:32:27)
-- E-W1-04 - G1 test: two Connection stubs exchange PING (2026-11-26 15:56:15)

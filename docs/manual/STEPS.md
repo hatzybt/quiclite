@@ -1123,3 +1123,37 @@ python scripts/agentkit.py done E-W1-05
 9. Fill this journal, run `python scripts/agentkit.py done E-W1-05`, then `git add -A && git commit -m "E-W1-05: Check netem on this machine (human steps inside)"` and `git push -u origin e/E-W1-05`. Why: record the work and share it; never force-push.
 
 ---
+
+## E-W1-06 - Python throughput ceiling
+_Finished: 2026-11-27 08:50:49_
+
+**Files**
+- bench/ceiling.py: new benchmark with five 2-second loops over verified 1200-byte datagrams (STREAM+header encode, AES-GCM seal, AES-GCM open, frame decode, all steps), printing packets/s and Mbit/s; the clock is checked every 100 packets and 256 prepared packets feed the open/decode rows.
+- docs/report/throughput-ceiling.md: new report with the CPU model (AMD Ryzen 7 4800HS with Radeon Graphics), a table of the medians of three runs, the 50 %-of-row-(e) rule and the three raw runs.
+- progress/journal/E-W1-06.md: filled in by me and by the helper script.
+- progress/status.json, docs/manual/STEPS.md, progress/PROGRESS.md: written automatically by the helper's `start`/`log`/`done` commands, not edited by hand.
+
+**What to do**
+Commands (run each one from the repository root):
+
+```
+python scripts/agentkit.py start E-W1-06
+python scripts/agentkit.py run -- python bench/ceiling.py
+python scripts/agentkit.py run -- python bench/ceiling.py
+python scripts/agentkit.py run -- python bench/ceiling.py
+python scripts/agentkit.py run -- "grep -m1 'model name' /proc/cpuinfo"
+python scripts/agentkit.py run -- make check
+python scripts/agentkit.py done E-W1-06
+```
+
+1. Check the ground: `python --version` and `git status --short`. Expected a clean tree. Why: keep your work separate from other people's.
+2. Create the branch: `git switch -c e/E-W1-06`. Then `python scripts/agentkit.py start E-W1-06`. Why: the helper creates the journal and marks the task in progress.
+3. Read the "Performance ceiling" row of `docs/spec/00-original-plan.md`: pure Python plus AEAD will cap at tens of Mbit/s, and the emulated link, not the interpreter, must be the bottleneck. Why: this explains what the numbers will be used for.
+4. Write `bench/ceiling.py`. Set `DURATION = 2.0`, `BATCH = 100`, `POOL_SIZE = 256`. Use a 1200-byte datagram: 17 header bytes + 16 AEAD tag + 5 STREAM frame overhead + 1162 payload bytes; verify with `_check_dgram_size`. Make one `PacketKeys` with the same send and receive key/IV so `seal` output can be `open`ed. Prepare 256 samples (header, header bytes, frame bytes, ciphertext). Write five small functions: encode a `Header` plus `encode_frame(StreamFrame(...))`; `KEYS.seal`; `KEYS.open`; `decode_frames`; and all of those plus `decode_packet`. In `_measure`, loop until `perf_counter()` passes a 2-second deadline, counting in batches of 100, then print `count / elapsed` as packets/s and `pps * 1200 * 8 / 1e6` as Mbit/s. Why: every row then does one 1200-byte packet per iteration and prints the same two units.
+5. Run `python scripts/agentkit.py run -- python bench/ceiling.py` three times. Expected: five rows each time, exit code 0; e.g. row (e) around 60,000 packets/s / 590 Mbit/s. Why: three runs let us take a median instead of trusting one noisy sample.
+6. Run `python scripts/agentkit.py run -- "grep -m1 'model name' /proc/cpuinfo"`. Expected on this machine: `AMD Ryzen 7 4800HS with Radeon Graphics`. Why: the CPU model belongs in the report so the numbers can be judged on other machines.
+7. Write `docs/report/throughput-ceiling.md`: take the middle value of the three runs for each row (separately for packets/s and Mbit/s), put them in a table, add the CPU model, the raw runs, and the exact rule "all benchmark links run at no more than 50 percent of row (e)" = at most 295.83 Mbit/s here. Why: later benchmark tasks must pick link rates from this rule.
+8. Run `python scripts/agentkit.py run -- python bench/ceiling.py` once more (the exact `Done when:` command), then `python scripts/agentkit.py run -- make check`. Expected: five rows, exit 0; ruff clean, `Success: no issues found in 22 source files`, `imports ok`, `208 passed`, exit 0. Why: prove the command works after all edits and that nothing else broke.
+9. Fill this journal, run `python scripts/agentkit.py done E-W1-06`, then `git add -A && git commit -m "E-W1-06: Python throughput ceiling"` and `git push -u origin e/E-W1-06` if a remote exists. Why: record and share the work; never force-push.
+
+---

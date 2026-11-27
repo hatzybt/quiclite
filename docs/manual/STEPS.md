@@ -1382,3 +1382,24 @@ _Finished: 2026-11-27 09:54:18_
 5. Key idea: both methods route by frame type and stream id, and all loss/ack bookkeeping lives in `SendStream`; the manager only maintains the small `_sent` record used to prioritise retransmissions.
 
 ---
+
+## B-W2-99 - Pair test of manager send and receive
+_Finished: 2026-11-27 10:26:01_
+
+**Files**
+- tests/unit/streams/test_manager_pair.py: new, one pair test connecting a client and a server StreamManager by hand with seeded 20 % frame loss.
+- progress/status.json and progress/journal/B-W2-99.md: written by the helper script, not edited by hand. No production code was changed.
+
+**What to do**
+1. Read `docs/spec/04-test-catalog.md` row R2. Why: it says delivered bytes must equal the original and FIN must be seen exactly once.
+2. Create `tests/unit/streams/test_manager_pair.py`. Make four deterministic 100 KB payloads with `random.Random(stream_id).randbytes(100_000)` and write them to streams 0, 4, 8, 12 with `fin=True` on a client `StreamManager`. Why: deterministic bytes make a byte-exact comparison possible.
+3. Loop at most 5000 rounds: call `client.pop_frames(1100)`; use a separate `random.Random(20261127)` to drop each frame with probability 0.2, calling `client.on_frames_lost([dropped...])` for those and `server.on_stream_frame(frame)` for the rest. Why: this exercises retransmission instead of only the happy path.
+4. After every round call `server.read_ready()`, append data to a per-stream `bytearray`, and record each FIN in a set (asserting it was not seen before). Stop when all four streams match their payloads and all four FINs arrived; assert that at least one frame was dropped.
+   ```
+   pytest tests/unit/streams/test_manager_pair.py
+   make check
+   ```
+   Expected: `1 passed`, then ruff/mypy/import checks clean and `247 passed`.
+5. Key idea: the two managers never touch sockets or time; the test is the "network", carrying plain `StreamFrame` objects and deliberately losing some of them.
+
+---

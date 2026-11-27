@@ -1188,3 +1188,33 @@ _Finished: 2026-11-27 08:56:28_
 7. Stop. Do not start another task; a human must ask for the next one.
 
 ---
+
+## B-W2-01 - StreamManager: streams, open and write
+_Finished: 2026-11-27 09:02:59_
+
+**Files**
+- src/quiclite/core/streams/manager.py: implemented `__init__`, `_get_or_create`, `open_stream`, `write` and `has_pending`; the other five methods remain the frozen stubs for later tasks.
+- tests/unit/streams/test_manager_basic.py: new file with six tests for id sequences, writing, has_pending and on-first-use stream creation.
+- progress/journal/B-W2-01.md: this journal.
+- progress/status.json: modified only by the helper script, not by hand.
+
+**What to do**
+1. From the repository root, check the ground: `git status --short` (empty) and `git branch --show-current`.
+2. Start the task: `python scripts/agentkit.py start B-W2-01`. Expected: `STARTED B-W2-01` and the task text.
+3. Make the branch: `git switch -c b/B-W2-01`. Expected: a new branch is created.
+4. Open `src/quiclite/core/streams/manager.py`. Keep the frozen signatures. Add a private `_StreamState` dataclass holding a `SendStream` and a `RecvStream`, and a `_get_or_create()` helper that stores both halves in `self._streams` the first time an id is used. `__init__` sets `self._next_stream_id` to 0 for a client and 1 for a server. `open_stream()` returns that id and adds 4. `write()` calls `SendStream.write()` on the stream for `stream_id`. `has_pending()` returns True if any send side has pending bytes or a FIN. Leave `pop_frames`, `on_stream_frame`, `read_ready`, `on_frames_acked` and `on_frames_lost` as `raise NotImplementedError` — they are later tasks.
+5. Create `tests/unit/streams/test_manager_basic.py` with these checks: three client ids equal `[0, 4, 8]`; three server ids equal `[1, 5, 9]`; `has_pending()` flips from False to True after `write(stream_id, b"hello")`; writing to unknown id 4 creates it (`4 in manager._streams`) and does not change the next opened id (0); writing to peer-opened id 1 works; an empty FIN-only write makes `has_pending()` True.
+6. Run the checks (each must exit 0):
+
+   ```
+   python scripts/agentkit.py run -- pytest tests/unit/streams/test_manager_basic.py
+   python scripts/agentkit.py run -- make types
+   python scripts/agentkit.py run -- make check
+   ```
+
+   Expected: `6 passed`, mypy "Success: no issues found in 22 source files", and `make check` ending in `214 passed` (this count includes the six new tests).
+   Why: `run --` records the real command, exit code and output; `make check` also proves the new manager code did not break earlier work.
+7. Fill this journal, then `python scripts/agentkit.py done B-W2-01` (expect `DONE`), commit with `git add -A` and `git commit -m "B-W2-01: StreamManager: streams, open and write"`, and push the branch.
+8. Stop. Do not start another task unless a human asks.
+
+---

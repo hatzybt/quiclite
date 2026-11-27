@@ -1248,3 +1248,37 @@ _Finished: 2026-11-27 09:07:47_
 8. Stop. Do not start another task unless a human asks.
 
 ---
+
+## E-W1-99 - Verification note for gate G1
+_Finished: 2026-11-27 09:11:51_
+
+**Files**
+- progress/gates/G1-sim.md: new verification note with the simulator pass count (24) and the honest netem-status summary.
+- progress/journal/E-W1-99.md: this journal.
+- progress/status.json: modified only by the helper script, not by hand.
+
+**What to do**
+1. From the repository root check the ground: `git status --short` (empty) and `git branch --show-current`.
+2. Start the task: `python scripts/agentkit.py start E-W1-99`. Expected: `STARTED E-W1-99` and the task text.
+3. Make the branch: `git switch -c e/E-W1-99`. Expected: a new branch is created.
+4. Run the simulator suite:
+
+   ```
+   python scripts/agentkit.py run -- pytest tests/sim
+   ```
+
+   Expected: `24 passed in 0.14s` and exit code 0. Why: this is the task's only measurement; `run --` records the real output.
+5. Gather netem evidence, do not guess: read `docs/manual/04-netem.md` (the results table is blank) and the "Human ran" section of `progress/journal/E-W1-05.md` (one pasted run: 5/5 packets, 0% loss, average RTT 120.179 ms, no name or OS). Why: the task asks for each student's reported status, and inventing one would be fake evidence.
+6. Write `progress/gates/G1-sim.md` with a table for the command, exit code and 24 passing tests, a table of the netem statuses actually found (one unnamed human run: works; all other students: no report), and a short conclusion.
+7. Run the checks (each must exit 0):
+
+   ```
+   python scripts/agentkit.py run -- test -s progress/gates/G1-sim.md
+   python scripts/agentkit.py run -- make check
+   ```
+
+   Expected: no output with exit 0 for the note; `make check` ending in `219 passed`. Why: prove the note is non-empty and the code base is still green.
+8. Fill this journal, then `python scripts/agentkit.py done E-W1-99` (expect `DONE`), commit with `git add -A` and `git commit -m "E-W1-99: Verification note for gate G1"`, and push the branch.
+9. Stop. Do not start another task unless a human asks.
+
+---

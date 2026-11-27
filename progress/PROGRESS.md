@@ -1,6 +1,6 @@
-# Progress report (generated 2026-11-27 09:07:47 - do not edit by hand)
+# Progress report (generated 2026-11-27 09:11:51 - do not edit by hand)
 
-**Overall: 29 / 114 required tasks done (25 %)**
+**Overall: 30 / 114 required tasks done (26 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
@@ -8,7 +8,7 @@
 | B | 4 | 0 | 0 | 13 |
 | C | 4 | 0 | 0 | 13 |
 | D | 2 | 0 | 0 | 12 |
-| E | 6 | 0 | 0 | 25 |
+| E | 7 | 0 | 0 | 24 |
 
 ## In progress
 - none
@@ -21,9 +21,10 @@
 - B: B-W2-02 - pop_frames: retransmits first, then round-robin
 - C: C-W2-02 - Packet and time threshold loss detection
 - D: D-W2-01 - Handshake client side and message parsing
-- E: E-W1-99 - Verification note for gate G1
+- E: E-W2-01 - Reorder, duplication, jitter
 
 ## Recently finished
+- E-W1-99 - Verification note for gate G1 (2026-11-27 09:11:51)
 - C-W2-01 - ACK processing in Recovery (2026-11-27 09:07:47)
 - B-W2-01 - StreamManager: streams, open and write (2026-11-27 09:02:59)
 - A-W1-99 - Gate G1 (2026-11-27 08:56:28)
@@ -38,4 +39,3 @@
 - C-W1-03 - Design note for loss and PTO timers (2026-11-26 14:39:28)
 - C-W1-02 - Sent-packet map (2026-11-26 13:28:10)
 - C-W1-01 - RTT estimator (2026-11-26 13:21:15)
-- B-W1-03 - Property tests for reassembly (R2) (2026-11-26 13:09:41)

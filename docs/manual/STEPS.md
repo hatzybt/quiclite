@@ -1403,3 +1403,32 @@ _Finished: 2026-11-27 10:26:01_
 5. Key idea: the two managers never touch sockets or time; the test is the "network", carrying plain `StreamFrame` objects and deliberately losing some of them.
 
 ---
+
+## C-W2-02 - Packet and time threshold loss detection
+_Finished: 2026-11-27 10:32:30_
+
+**Files**
+- src/quiclite/core/recovery/loss.py: added the constants `K_PACKET_THRESHOLD = 3`, `K_TIME_THRESHOLD = 9/8`, `K_GRANULARITY = 0.001`; added `loss_time` and `pto_count` state; implemented `detect_lost(now)`; called it at the end of `on_ack_received` and reset `pto_count`; added the loss-timer branch of `on_timeout` (the PTO branch stays for C-W2-03).
+- tests/unit/recovery/test_recovery_loss.py: new file with 4 tests covering packet threshold, the not-yet-lost case that arms `loss_time`, time-threshold loss at ACK, and `loss_time` firing through `on_timeout`.
+
+**What to do**
+1. Make sure the dev tools are installed: `python -m pip install -e ".[dev]"` (or ask the tutor for the prepared environment).
+2. Start from the repo root and switch to the task branch: `git switch c/C-W2-02`.
+3. Read the rule you must follow: `sed -n '56,68p' docs/spec/03-algorithms.md`. It says a packet is lost if `largest_acked - pn >= 3` OR `now - time_sent >= max(9/8 * max(smoothed_rtt, latest_rtt), 0.001)`.
+4. Open `src/quiclite/core/recovery/loss.py`. Check the three constants at the top and the new `detect_lost` method. It loops over `self._sent.older_than_or_equal(self.largest_acked)`, appends lost packets, calls `self._sent.pop(pkt.pn)` and subtracts `pkt.size` from `bytes_in_flight`, then sets `loss_time = min(waiting_until)` (or `None`).
+5. Check `on_ack_received` ends with `lost = self.detect_lost(now)` and `self.pto_count = 0`, and that `on_timeout` calls `detect_lost(now)` when `loss_time <= now`.
+6. Run the new tests: `python scripts/agentkit.py run -- pytest tests/unit/recovery/test_recovery_loss.py`. Expected: `4 passed`, exit code 0.
+7. Run all recovery tests: `python scripts/agentkit.py run -- pytest tests/unit/recovery -q`. Expected: `19 passed`, exit code 0.
+8. Run the type check: `python scripts/agentkit.py run -- make types`. Expected: `Success: no issues found in 22 source files`, exit code 0.
+9. Run everything: `python scripts/agentkit.py run -- make check`. Expected: ruff reports `All checks passed!`, mypy succeeds, `imports ok`, and `251 passed`, exit code 0.
+````text
+git switch c/C-W2-02
+python scripts/agentkit.py run -- pytest tests/unit/recovery/test_recovery_loss.py
+python scripts/agentkit.py run -- pytest tests/unit/recovery -q
+python scripts/agentkit.py run -- make types
+python scripts/agentkit.py run -- make check
+````
+Expected: 4 passed; 19 passed; "Success: no issues found in 22 source files"; ruff clean, mypy clean, imports ok, 251 passed. Every command exits 0.
+Why: these commands prove the implementation matches the spec, does not break earlier work, and passes the repository's lint, type, import and full test gates.
+
+---

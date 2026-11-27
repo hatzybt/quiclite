@@ -8,8 +8,11 @@ from quiclite.core.recovery.rtt import RttEstimator
 from quiclite.core.recovery.sent_packets import SentPackets
 from quiclite.wire.frames import AckFrame, Frame
 
-# docs/spec/03-algorithms.md section 1: initial cwnd = 10 * 1200.
+# docs/spec/03-algorithms.md section 1: constants used by loss detection.
 _INITIAL_CWND = 10 * 1200
+K_PACKET_THRESHOLD = 3
+K_TIME_THRESHOLD = 9 / 8
+K_GRANULARITY = 0.001  # seconds
 
 
 class Recovery:
@@ -30,6 +33,8 @@ class Recovery:
         self._sent = SentPackets()
         self.largest_acked = -1
         self.last_ack_eliciting_time: float | None = None
+        self.loss_time: float | None = None
+        self.pto_count = 0
 
     def on_packet_sent(
         self, pn: int, now: float, size: int, ack_eliciting: bool, frames: Sequence[Frame]
@@ -66,11 +71,47 @@ class Recovery:
                 self.bytes_in_flight -= pkt.size
         self.largest_acked = max(self.largest_acked, ack.largest)
 
-        # Loss detection arrives in task C-W2-02.
-        return AckResult(acked, [])
+        # spec 03 section 6 step 4: detect new losses, then reset the PTO counter.
+        lost = self.detect_lost(now)
+        self.pto_count = 0
+        return AckResult(acked, lost)
+
+    def detect_lost(self, now: float) -> list[SentPacket]:
+        """Packet- and time-threshold loss detection (spec 03 section 6, step 5).
+
+        Only packets with ``pn <= largest_acked`` can be declared lost. A packet is
+        lost when 3 newer packets were acked (packet threshold) or when it has been
+        in flight for at least ``loss_delay`` (time threshold). Waiting packets arm
+        ``loss_time`` to the earliest ``time_sent + loss_delay``.
+        """
+        rtt = max(self.smoothed_rtt, self._rtt.latest_rtt)
+        loss_delay = max(K_TIME_THRESHOLD * rtt, K_GRANULARITY)
+        lost: list[SentPacket] = []
+        waiting_until: list[float] = []
+
+        for pkt in self._sent.older_than_or_equal(self.largest_acked):
+            if (
+                self.largest_acked - pkt.pn >= K_PACKET_THRESHOLD
+                or now - pkt.time_sent >= loss_delay
+            ):
+                lost.append(pkt)
+            else:
+                waiting_until.append(pkt.time_sent + loss_delay)
+
+        for pkt in lost:
+            self._sent.pop(pkt.pn)
+            if pkt.in_flight:
+                self.bytes_in_flight -= pkt.size
+            # Congestion control is told here once NewReno is connected (C-W4-02).
+
+        self.loss_time = min(waiting_until) if waiting_until else None
+        return sorted(lost, key=lambda pkt: pkt.pn)
 
     def on_timeout(self, now: float) -> list[SentPacket]:
         """Time-threshold losses if loss_time is due; else a PTO (returns [], sets probe_needed)."""
+        if self.loss_time is not None and self.loss_time <= now:
+            return self.detect_lost(now)
+        # PTO branch (spec 03 section 6, step 7) arrives in task C-W2-03.
         raise NotImplementedError
 
     def next_timeout(self) -> float | None:

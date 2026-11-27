@@ -1313,3 +1313,26 @@ _Finished: 2026-11-27 09:23:28_
    Expected: `Success: no issues found in 22 source files`, then ruff clean, `imports ok`, and `228 passed`.
 
 ---
+
+## B-W2-02 - pop_frames: retransmits first, then round-robin
+_Finished: 2026-11-27 09:40:10_
+
+**Files**
+- src/quiclite/core/streams/manager.py: implemented `pop_frames`; added `__init__` bookkeeping (`_sent`, `_sent_fin`, `_rr_last`) and two private helpers `_is_retransmit` / `_pop_one`.
+- tests/unit/streams/test_manager_pop.py: new, 5 tests (round-robin order, encoded-size budget, lost-before-new, tiny budget, pointer continuity).
+- progress/status.json and progress/journal/B-W2-02.md: written by the helper script, not edited by hand.
+
+**What to do**
+1. Read `docs/spec/03-algorithms.md` section 5 (rules for `pop_frames` and `SendStream`) and `docs/spec/01-wire-format.md` section 5 (STREAM frame bytes). Why: they give the exact order rules and the maximum frame overhead.
+2. In `src/quiclite/core/streams/manager.py`, add bookkeeping to `__init__`: a list of already-popped byte ranges per stream, a set of streams whose FIN was popped, and a round-robin pointer (starts at `None`). Why: a pending range that overlaps an already-popped range is a retransmission, so it can be recognised without changing `SendStream`.
+3. Write `_pop_one(stream_id, max_bytes)`: peek the first pending range's offset, compute `overhead = 1 + varint_size(stream_id) + varint_size(offset) + 2`, set `max_len = min(available, max_bytes - overhead)` (use 1 for a FIN-only frame), call `send.pop(max_len)`, record the popped range/FIN, and return a `StreamFrame`. Return `None` when the budget cannot fit the overhead.
+4. Write `pop_frames(max_bytes)`: first drain retransmitting streams in stream-id order, then walk the other pending streams one chunk each in a round-robin that starts after the pointer from the previous call. Subtract `encoded_size(frame)` from the remaining budget after each frame.
+   ```
+   pytest tests/unit/streams/test_manager_pop.py -q
+   make types
+   make check
+   ```
+   Expected: `5 passed`, mypy clean, then `233 passed`.
+5. Why the budget is safe: the worst-case header is `1 + varint_size(stream_id) + varint_size(offset) + 2` bytes, so a chunk of at most `max_bytes - overhead` data bytes always encodes within `max_bytes`. Key idea to remember: lost/new classification is derived from ranges the manager already handed out; `on_frames_lost()` in B-W2-04 only needs to call `SendStream.on_lost()` and the manager will prioritise it automatically.
+
+---

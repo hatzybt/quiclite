@@ -1,11 +1,11 @@
-# Progress report (generated 2026-11-27 09:23:28 - do not edit by hand)
+# Progress report (generated 2026-11-27 09:40:10 - do not edit by hand)
 
-**Overall: 31 / 114 required tasks done (27 %)**
+**Overall: 32 / 114 required tasks done (28 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
 | A | 14 | 0 | 0 | 21 |
-| B | 4 | 0 | 0 | 13 |
+| B | 5 | 0 | 0 | 12 |
 | C | 4 | 0 | 0 | 13 |
 | D | 2 | 0 | 0 | 12 |
 | E | 7 | 0 | 0 | 24 |
@@ -18,12 +18,13 @@
 
 ## Next ready task per role
 - A: nothing ready
-- B: B-W2-02 - pop_frames: retransmits first, then round-robin
+- B: B-W2-03 - Receive side: on_stream_frame and read_ready
 - C: C-W2-02 - Packet and time threshold loss detection
 - D: D-W2-01 - Handshake client side and message parsing
 - E: E-W2-01 - Reorder, duplication, jitter
 
 ## Recently finished
+- B-W2-02 - pop_frames: retransmits first, then round-robin (2026-11-27 09:40:10)
 - A-W2-01 - AckTracker (2026-11-27 09:23:28)
 - E-W1-99 - Verification note for gate G1 (2026-11-27 09:11:51)
 - C-W2-01 - ACK processing in Recovery (2026-11-27 09:07:47)
@@ -38,4 +39,3 @@
 - D-W1-02 - asyncio UDP echo proof of concept (2026-11-26 14:54:38)
 - D-W1-01 - AEAD and key schedule with known-answer tests (2026-11-26 14:47:32)
 - C-W1-03 - Design note for loss and PTO timers (2026-11-26 14:39:28)
-- C-W1-02 - Sent-packet map (2026-11-26 13:28:10)

@@ -7,7 +7,8 @@ from dataclasses import dataclass
 from quiclite.core.interfaces import Config
 from quiclite.core.streams.recv_stream import RecvStream
 from quiclite.core.streams.send_stream import SendStream
-from quiclite.wire.frames import Frame, StreamFrame
+from quiclite.wire.frames import Frame, StreamFrame, encoded_size
+from quiclite.wire.varint import varint_size
 
 
 @dataclass
@@ -24,6 +25,12 @@ class StreamManager:
         self.config = config
         self._streams: dict[int, _StreamState] = {}
         self._next_stream_id = 0 if is_client else 1
+        # Ranges already handed to the caller; a pending range overlapping one of
+        # these is data being retransmitted (it was popped, then reported lost).
+        self._sent: dict[int, list[list[int]]] = {}
+        self._sent_fin: set[int] = set()
+        # Last stream served by the round-robin phase (None = start at the first).
+        self._rr_last: int | None = None
 
     def _get_or_create(self, stream_id: int) -> _StreamState:
         """Return both halves of a stream, creating them on first use."""
@@ -50,9 +57,99 @@ class StreamManager:
         """True if pop_frames() could return at least one frame."""
         return any(stream.send.has_pending() for stream in self._streams.values())
 
+    def _is_retransmit(self, stream_id: int) -> bool:
+        """True if this stream still has lost data (or a lost FIN) waiting to go out."""
+        send = self._streams[stream_id].send
+        for pending_start, pending_end in send._pending:
+            for sent_start, sent_end in self._sent.get(stream_id, ()):
+                if pending_start < sent_end and sent_start < pending_end:
+                    return True
+        return bool(send._fin_pending and stream_id in self._sent_fin)
+
+    def _pop_one(self, stream_id: int, max_bytes: int) -> StreamFrame | None:
+        """Take one chunk from a stream without ever exceeding max_bytes."""
+        send = self._streams[stream_id].send
+        if send._pending:
+            offset = send._pending[0][0]
+            available = send._pending[0][1] - offset
+        else:
+            offset = send._final_size or 0
+            available = 0
+        # Worst-case STREAM frame header (wire format section 5).
+        overhead = 1 + varint_size(stream_id) + varint_size(offset) + 2
+        budget = max_bytes - overhead
+        if budget <= 0:
+            return None
+        # A FIN-only frame has no data but still needs a positive pop length.
+        max_len = min(available, budget) if available > 0 else 1
+        if max_len <= 0:
+            return None
+        popped = send.pop(max_len)
+        if popped is None:
+            return None
+        offset, data, fin = popped
+        if data:
+            self._sent.setdefault(stream_id, []).append([offset, offset + len(data)])
+        if fin:
+            self._sent_fin.add(stream_id)
+        return StreamFrame(stream_id, offset, data, fin)
+
     def pop_frames(self, max_bytes: int) -> list[StreamFrame]:
         """Frames whose ENCODED size sums to <= max_bytes. Lost data first, then round-robin."""
-        raise NotImplementedError
+        frames: list[StreamFrame] = []
+        remaining = max_bytes
+        if remaining <= 0:
+            return frames
+
+        # (1) Retransmissions first, in stream-id order.
+        retransmit_ids = sorted(
+            stream_id
+            for stream_id, state in self._streams.items()
+            if state.send.has_pending() and self._is_retransmit(stream_id)
+        )
+        for stream_id in retransmit_ids:
+            while (
+                remaining > 0
+                and self._streams[stream_id].send.has_pending()
+                and self._is_retransmit(stream_id)
+            ):
+                frame = self._pop_one(stream_id, remaining)
+                if frame is None:
+                    break
+                frames.append(frame)
+                remaining -= encoded_size(frame)
+            if remaining <= 0:
+                break
+
+        # (2) New data: one chunk per stream per turn, keeping the pointer across calls.
+        if remaining > 0:
+            ids = sorted(
+                stream_id
+                for stream_id, state in self._streams.items()
+                if state.send.has_pending() and not self._is_retransmit(stream_id)
+            )
+            if self._rr_last is None:
+                index = 0
+            else:
+                later = [i for i, sid in enumerate(ids) if sid > self._rr_last]
+                index = later[0] if later else 0
+            while ids and remaining > 0:
+                stream_id = ids[index]
+                frame = self._pop_one(stream_id, remaining)
+                if frame is None:
+                    ids.pop(index)
+                    if not ids:
+                        break
+                    if index >= len(ids):
+                        index = 0
+                    continue
+                frames.append(frame)
+                remaining -= encoded_size(frame)
+                self._rr_last = stream_id
+                index += 1
+                if index >= len(ids):
+                    index = 0
+        return frames
 
     def on_stream_frame(self, frame: StreamFrame) -> None:
         """Buffer received data. Raises ReceiveWindowExceeded / ProtocolError."""

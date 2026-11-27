@@ -1,10 +1,10 @@
-# Progress report (generated 2026-11-27 09:11:51 - do not edit by hand)
+# Progress report (generated 2026-11-27 09:23:28 - do not edit by hand)
 
-**Overall: 30 / 114 required tasks done (26 %)**
+**Overall: 31 / 114 required tasks done (27 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
-| A | 13 | 0 | 0 | 22 |
+| A | 14 | 0 | 0 | 21 |
 | B | 4 | 0 | 0 | 13 |
 | C | 4 | 0 | 0 | 13 |
 | D | 2 | 0 | 0 | 12 |
@@ -17,13 +17,14 @@
 - none
 
 ## Next ready task per role
-- A: A-W2-01 - AckTracker
+- A: nothing ready
 - B: B-W2-02 - pop_frames: retransmits first, then round-robin
 - C: C-W2-02 - Packet and time threshold loss detection
 - D: D-W2-01 - Handshake client side and message parsing
 - E: E-W2-01 - Reorder, duplication, jitter
 
 ## Recently finished
+- A-W2-01 - AckTracker (2026-11-27 09:23:28)
 - E-W1-99 - Verification note for gate G1 (2026-11-27 09:11:51)
 - C-W2-01 - ACK processing in Recovery (2026-11-27 09:07:47)
 - B-W2-01 - StreamManager: streams, open and write (2026-11-27 09:02:59)
@@ -38,4 +39,3 @@
 - D-W1-01 - AEAD and key schedule with known-answer tests (2026-11-26 14:47:32)
 - C-W1-03 - Design note for loss and PTO timers (2026-11-26 14:39:28)
 - C-W1-02 - Sent-packet map (2026-11-26 13:28:10)
-- C-W1-01 - RTT estimator (2026-11-26 13:21:15)

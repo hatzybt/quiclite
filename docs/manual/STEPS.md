@@ -1282,3 +1282,34 @@ _Finished: 2026-11-27 09:11:51_
 9. Stop. Do not start another task unless a human asks.
 
 ---
+
+## A-W2-01 - AckTracker
+_Finished: 2026-11-27 09:23:28_
+
+**Files**
+- src/quiclite/core/ack_tracker.py: replaced the 4 NotImplementedError stubs with a working AckTracker (added __init__ and a 16-range limit constant).
+- tests/unit/test_ack_tracker.py: new, 9 tests (ranges, duplicates, ack-eliciting flag, empty build, 16-range cap, delay_us).
+- progress/status.json and progress/journal/A-W2-01.md: written by the helper script, not edited by hand.
+
+**What to do**
+1. Read `docs/spec/02-contracts.md` section `core/ack_tracker.py` and `docs/spec/01-wire-format.md` section 5 (ACK rules). Why: they fix the method signatures and the newest-first / gap / largest rules an ACK frame must obey.
+2. Write `tests/unit/test_ack_tracker.py` first, with one test per rule: 0,1,2 -> ((0, 2),); 0,1,3,4,7 -> ((7, 7), (3, 4), (0, 1)); duplicate detection; out-of-order merging; should_send_ack only after an ack-eliciting packet and cleared by on_ack_sent; build_ack None when empty; at most 16 newest ranges; delay_us from the largest pn's arrival, never negative. Why: the tests describe the wanted behaviour before any code exists.
+3. Run the tests while the module is still the stub:
+   ```
+   pytest tests/unit/test_ack_tracker.py -q
+   ```
+   Expected: 9 failures, all `NotImplementedError`.
+4. Implement `AckTracker` in `src/quiclite/core/ack_tracker.py`. Key idea: keep one sorted list of disjoint inclusive (start, end) ranges, oldest first. For a new pn, walk the list and absorb every range that overlaps or touches it (end + 1 == start), leaving gaps intact; a set-like `is_duplicate` checks membership in those ranges. Keep the arrival time of the largest pn separately; `build_ack` reverses the ranges, takes the newest 16, sets `largest` to the first range's end, and computes `max(0, int((now - largest_arrival) * 1_000_000))`. A boolean set only by ack-eliciting packets is cleared by `on_ack_sent`. `build_ack` does not clear it or change state.
+5. Run the tests again:
+   ```
+   pytest tests/unit/test_ack_tracker.py -q
+   ```
+   Expected: `9 passed`.
+6. Check types and everything else:
+   ```
+   make types
+   make check
+   ```
+   Expected: `Success: no issues found in 22 source files`, then ruff clean, `imports ok`, and `228 passed`.
+
+---

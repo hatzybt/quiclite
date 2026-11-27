@@ -201,8 +201,29 @@ class StreamManager:
 
     def on_frames_acked(self, frames: Sequence[Frame]) -> None:
         """Ignore frames that are not StreamFrame."""
-        raise NotImplementedError
+        for frame in frames:
+            if not isinstance(frame, StreamFrame):
+                continue
+            self._get_or_create(frame.stream_id).send.on_acked(
+                frame.offset, len(frame.data), frame.fin
+            )
+            # These bytes are no longer in flight, so they cannot be a retransmit.
+            sent = self._sent.get(frame.stream_id)
+            if sent:
+                end = frame.offset + len(frame.data)
+                self._sent[frame.stream_id] = [
+                    span for span in sent if not (frame.offset <= span[0] and span[1] <= end)
+                ]
+            if frame.fin:
+                self._sent_fin.discard(frame.stream_id)
 
     def on_frames_lost(self, frames: Sequence[Frame]) -> None:
         """Re-queue the lost STREAM ranges. Ignore other frame types."""
-        raise NotImplementedError
+        for frame in frames:
+            if not isinstance(frame, StreamFrame):
+                continue
+            self._get_or_create(frame.stream_id).send.on_lost(
+                frame.offset, len(frame.data), frame.fin
+            )
+            # The pending range now overlaps the range we popped earlier, so
+            # pop_frames will recognise it as a retransmission.

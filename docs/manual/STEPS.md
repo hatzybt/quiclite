@@ -1359,3 +1359,26 @@ _Finished: 2026-11-27 09:49:45_
    Expected: `6 passed`, mypy clean, then `239 passed`.
 
 ---
+
+## B-W2-04 - Acked and lost routing, FIN retransmit
+_Finished: 2026-11-27 09:54:18_
+
+**Files**
+- src/quiclite/core/streams/manager.py: implemented `on_frames_acked` and `on_frames_lost`; acked spans are also removed from the manager's sent-range bookkeeping and acked FINs from `_sent_fin`.
+- tests/unit/streams/test_manager_loss.py: new, 7 tests (lost-before-new, acked never retransmitted, lost FIN, FIN-only loss, double loss, ack-then-lost duplicate, non-STREAM frames ignored).
+- progress/status.json and progress/journal/B-W2-04.md: written by the helper script, not edited by hand.
+
+**What to do**
+1. Read `docs/spec/03-algorithms.md` section 5, especially the FIN bullet. Why: it says a lost FIN is re-queued just like data and must be sent again.
+2. Implement `on_frames_lost(frames)` in `src/quiclite/core/streams/manager.py`: skip anything that is not a `StreamFrame`, then call `self._get_or_create(frame.stream_id).send.on_lost(frame.offset, len(frame.data), frame.fin)`. Why: `SendStream.on_lost` already re-inserts only the un-acked parts, so an ack-then-lost duplicate report is harmless. No extra manager flag is needed: `pop_frames` from B-W2-02 recognises a retransmission because the re-inserted pending range overlaps a range this manager previously popped.
+3. Implement `on_frames_acked(frames)` the same way with `send.on_acked(...)`, and drop those ranges from `_sent` (and the stream from `_sent_fin` when `fin` is set). Why: acked bytes are no longer in flight and must not be treated as retransmissions later.
+4. Write the tests and run:
+   ```
+   pytest tests/unit/streams/test_manager_loss.py -q
+   pytest tests/unit/streams
+   make check
+   ```
+   Expected: `7 passed`, then `46 passed`, then ruff/mypy/import checks clean and `246 passed`.
+5. Key idea: both methods route by frame type and stream id, and all loss/ack bookkeeping lives in `SendStream`; the manager only maintains the small `_sent` record used to prioritise retransmissions.
+
+---

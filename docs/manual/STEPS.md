@@ -1457,3 +1457,39 @@ Expected: `5 passed`, then `24 passed`, then ruff `All checks passed!`, mypy `Su
 Why: the first command checks the new PTO behaviour, the second proves the earlier recovery tests still pass, and the third runs every repository gate (lint, types, import check, all tests).
 
 ---
+
+## D-W2-01 - Handshake client side and message parsing
+_Finished: 2026-11-27 10:54:07_
+
+**Files**
+- src/quiclite/core/crypto/handshake.py: implemented the client half of `Handshake`: X25519 private key from `rng.randbytes(32)`, deterministic `start()` ClientHello (`0x01 || 32-byte pub` at offset 0) for clients and `[]` for servers, `keys` property, and client `on_crypto()` that parses a ServerHello (`0x02 || 32 bytes`), derives crossed keys, returns `[]`, ignores repeats and raises `ProtocolError` on a wrong type byte or length.
+- tests/unit/crypto/test_handshake_client.py: new unit tests for the deterministic 33-byte ClientHello, `[]` from server `start()`, `keys is None` before the ServerHello, crossed keys after it, `ProtocolError` on four malformed messages, and idempotence of a repeated ServerHello.
+
+**What to do**
+1. Make sure the dependencies are installed: `python -m pip install -e ".[dev,bench,demo]"`.
+2. Create a branch: `git switch -c d/D-W2-01`.
+3. Start the task: `python scripts/agentkit.py start D-W2-01` (creates this journal).
+4. Open `src/quiclite/core/crypto/handshake.py` and replace the `NotImplementedError` bodies:
+   - In `__init__`: store `is_client`, build `self._private = X25519PrivateKey.from_private_bytes(rng.randbytes(32))`, keep the raw public bytes via `public_bytes(Encoding.Raw, PublicFormat.Raw)`, and set `self._server_pub = None`, `self._keys = None`.
+   - In `start()`: for a client return `[CryptoFrame(0, b"\x01" + self._client_pub)]`; for a server return `[]`.
+   - In `keys`: return `self._keys`.
+   - In `on_crypto()`: for a client call a helper that requires exactly 33 bytes with first byte `0x02` (else `raise ProtocolError`), and if no ServerHello has been seen yet exchanges with the peer public key and calls `derive_keys(shared, client_pub, server_pub, True)` to fill `self._keys`; return `[]`. A repeated ServerHello returns `[]` without changing `keys`.
+   - Expected: the server half is intentionally left for D-W2-02 and raises `NotImplementedError`.
+5. Create `tests/unit/crypto/test_handshake_client.py` with tests that: build `Handshake(True, random.Random(1))`, assert `start()` gives one frame at offset 0 of exactly 33 bytes starting with `0x01`, and that a second client with the same seed produces the identical frame; assert `Handshake(False, random.Random(1)).start() == []`; assert `keys is None` before calling `on_crypto`; build a ServerHello from an independently generated X25519 key (`random.Random(2).randbytes(32)`), feed `CryptoFrame(0, b"\x02" + pub)`, and assert `on_crypto()` returns `[]` and `keys` equals `derive_keys(..., True)` with keys crossed against `derive_keys(..., False)`; parametrize bad payloads (`b""`, 31-byte and 33-byte keys, and first byte `0x03`) and assert `ProtocolError` with `keys` still `None`; feed the same good ServerHello twice and assert the `keys` object is unchanged.
+6. Run each command with the helper so it is recorded:
+   ```
+   python scripts/agentkit.py run -- pytest tests/unit/crypto/test_handshake_client.py
+   python scripts/agentkit.py run -- make types
+   python scripts/agentkit.py run -- make check
+   ```
+   Expected: `9 passed in 0.13s`, exit 0; `Success: no issues found in 22 source files`, exit 0; ruff ok, mypy ok, imports ok, `265 passed`, exit 0.
+7. Fill sections 2-5 of this journal, then run the close and commit commands:
+   ```
+   python scripts/agentkit.py done D-W2-01
+   git add -A
+   git commit -m "D-W2-01: Handshake client side and message parsing"
+   ```
+   Expected: `DONE D-W2-01` and a one-file-per-message commit. Why: the helper updates `progress/status.json` and the manual, so a student must not edit those by hand.
+8. Key idea: the handshake is a pure state machine driven by CRYPTO frame bytes and injected randomness, so it never reads time, sockets or OS randomness. The client keeps its X25519 private key and public bytes, emits `0x01 || pub` once, and on a well-formed `0x02 || server_pub` performs an X25519 exchange and calls `derive_keys` to get four HKDF-derived keys, with `send` on one side equal to `recv` on the other. Repeated hellos return `[]` without touching stored keys; malformed bytes raise `ProtocolError`. The specs (03 section 2, 01 section 9) pin the message bytes and key schedule, and a seeded `random.Random` makes tests deterministic without any network or secrets.
+
+---

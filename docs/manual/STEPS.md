@@ -1336,3 +1336,26 @@ _Finished: 2026-11-27 09:40:10_
 5. Why the budget is safe: the worst-case header is `1 + varint_size(stream_id) + varint_size(offset) + 2` bytes, so a chunk of at most `max_bytes - overhead` data bytes always encodes within `max_bytes`. Key idea to remember: lost/new classification is derived from ranges the manager already handed out; `on_frames_lost()` in B-W2-04 only needs to call `SendStream.on_lost()` and the manager will prioritise it automatically.
 
 ---
+
+## B-W2-03 - Receive side: on_stream_frame and read_ready
+_Finished: 2026-11-27 09:49:45_
+
+**Files**
+- src/quiclite/core/streams/manager.py: implemented `on_stream_frame` and `read_ready`; added `_bytes_frame_would_add` helper and a `ReceiveWindowExceeded` import.
+- tests/unit/streams/test_manager_recv.py: new, 6 tests (reassembly on two streams, FIN once, FIN before data, per-stream window, connection window stores nothing, duplicates not double-counted).
+- progress/status.json and progress/journal/B-W2-03.md: written by the helper script, not edited by hand.
+
+**What to do**
+1. Read `docs/spec/03-algorithms.md` section 5, especially the `RecvStream` and receive-window bullets. Why: the spec says bytes are delivered only when contiguous, FIN is reported once, and a window violation stores nothing.
+2. Implement `on_stream_frame(frame)` in `src/quiclite/core/streams/manager.py`. Get or create the stream with `_get_or_create` (that already passes `Config.stream_recv_window` to `RecvStream`). Why: a received frame on an unknown stream must still be buffered.
+3. Before storing, add up `recv.buffered_bytes()` over all streams and work out how many NEW bytes this frame would add. For an existing stream, count bytes at or after `recv.read_offset` that are not already in `recv._segments`. If the total would exceed `Config.conn_recv_window`, raise `ReceiveWindowExceeded` before calling `recv.on_frame`. Why: a rejected frame must not leave partial state behind.
+4. Implement `read_ready()` by calling `recv.read()` on streams in sorted id order and collecting `(stream_id, data, fin)` only when `data` or `fin` is present. Why: `RecvStream.read()` already advances `read_offset` and marks the FIN as delivered, so nothing is returned twice.
+5. Run the checks:
+   ```
+   pytest tests/unit/streams/test_manager_recv.py -q
+   make types
+   make check
+   ```
+   Expected: `6 passed`, mypy clean, then `239 passed`.
+
+---

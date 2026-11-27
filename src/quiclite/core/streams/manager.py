@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from quiclite.core.interfaces import Config
 from quiclite.core.streams.recv_stream import RecvStream
 from quiclite.core.streams.send_stream import SendStream
+from quiclite.wire.errors import ReceiveWindowExceeded
 from quiclite.wire.frames import Frame, StreamFrame, encoded_size
 from quiclite.wire.varint import varint_size
 
@@ -151,13 +152,52 @@ class StreamManager:
                     index = 0
         return frames
 
+    @staticmethod
+    def _bytes_frame_would_add(
+        recv: RecvStream, offset: int, data: bytes
+    ) -> int:
+        """How many NEW buffered bytes [offset, offset+len(data)) would add to recv."""
+        start = max(offset, recv.read_offset)
+        end = offset + len(data)
+        if start >= end:
+            return 0
+        already = 0
+        for seg_start, seg_data in recv._segments:
+            seg_end = seg_start + len(seg_data)
+            low = max(start, seg_start)
+            high = min(end, seg_end)
+            if low < high:
+                already += high - low
+        return (end - start) - already
+
     def on_stream_frame(self, frame: StreamFrame) -> None:
         """Buffer received data. Raises ReceiveWindowExceeded / ProtocolError."""
-        raise NotImplementedError
+        state = self._streams.get(frame.stream_id)
+        buffered = sum(s.recv.buffered_bytes() for s in self._streams.values())
+        if state is None:
+            # A fresh RecvStream has read_offset 0 and no buffered segments.
+            added = len(frame.data)
+            recv = RecvStream(frame.stream_id, self.config.stream_recv_window)
+        else:
+            recv = state.recv
+            added = self._bytes_frame_would_add(recv, frame.offset, frame.data)
+
+        # Check before storing: a rejected frame must change no stream state.
+        if buffered + added > self.config.conn_recv_window:
+            raise ReceiveWindowExceeded("connection receive window exceeded")
+
+        if state is None:
+            state = self._get_or_create(frame.stream_id)
+        state.recv.on_frame(frame.offset, frame.data, frame.fin)
 
     def read_ready(self) -> list[tuple[int, bytes, bool]]:
         """In-order bytes only: (stream_id, data, fin). fin is True exactly once per stream."""
-        raise NotImplementedError
+        ready: list[tuple[int, bytes, bool]] = []
+        for stream_id in sorted(self._streams):
+            data, fin = self._streams[stream_id].recv.read()
+            if data or fin:
+                ready.append((stream_id, data, fin))
+        return ready
 
     def on_frames_acked(self, frames: Sequence[Frame]) -> None:
         """Ignore frames that are not StreamFrame."""

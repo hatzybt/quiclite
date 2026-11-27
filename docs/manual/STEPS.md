@@ -1157,3 +1157,34 @@ python scripts/agentkit.py done E-W1-06
 9. Fill this journal, run `python scripts/agentkit.py done E-W1-06`, then `git add -A && git commit -m "E-W1-06: Python throughput ceiling"` and `git push -u origin e/E-W1-06` if a remote exists. Why: record and share the work; never force-push.
 
 ---
+
+## A-W1-99 - Gate G1
+_Finished: 2026-11-27 08:56:28_
+
+**Files**
+- progress/gates/G1.md: created the G1 evidence table (one row per criterion command, with exit code and PASS/FAIL) plus the observed output summary.
+- progress/journal/A-W1-99.md: this journal (goal, files, result, reproduce steps, step log).
+- progress/status.json: modified only by the helper script (`start` / `log` / `done`), not edited by hand.
+
+**What to do**
+1. `cd` into the repository root and make sure the working tree is clean: `git status --short` (no output).
+2. Start the gate: `python scripts/agentkit.py start A-W1-99`. Expected: a line beginning `STARTED A-W1-99` and the task text.
+3. Make the branch: `git switch -c a/A-W1-99`. Expected: `Switched to a new branch 'a/A-W1-99'` (or Vietnamese equivalent on this machine: `Đã chuyển đến nhánh mới 'a/A-W1-99'`).
+4. Run each criterion command and read its exit code:
+
+   ```
+   python scripts/agentkit.py run -- make check
+   python scripts/agentkit.py run -- pytest tests/unit/test_contracts_frozen.py
+   python scripts/agentkit.py run -- test -f docs/spec/FROZEN.md
+   python scripts/agentkit.py run -- git rev-parse -q --verify refs/tags/contracts-v1
+   python scripts/agentkit.py run -- pytest tests/unit/wire
+   python scripts/agentkit.py run -- pytest tests/sim/test_g1_ping.py
+   ```
+
+   Expected: all exit code 0; `make check` -> ruff/mypy/imports ok and `208 passed` frozen tests -> `18 passed`; `test -f` -> no output; `git rev-parse` -> prints the tag's commit hash; wire -> `113 passed`; g1 ping -> `3 passed`.
+   Why: `run --` records each command, its real exit code and its output in this journal, so the evidence can be checked by a human.
+5. Write `progress/gates/G1.md`: a table with a row for each command above, its exit code and PASS (all rows PASS here).
+6. Finish: `python scripts/agentkit.py done A-W1-99` -> expect `DONE`. Then commit with `git add -A` and `git commit -m "A-W1-99: Gate G1"`.
+7. Stop. Do not start another task; a human must ask for the next one.
+
+---

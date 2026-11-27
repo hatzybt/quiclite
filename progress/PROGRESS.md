@@ -1,10 +1,10 @@
-# Progress report (generated 2026-11-27 08:50:49 - do not edit by hand)
+# Progress report (generated 2026-11-27 08:56:28 - do not edit by hand)
 
-**Overall: 26 / 114 required tasks done (22 %)**
+**Overall: 27 / 114 required tasks done (23 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
-| A | 12 | 0 | 0 | 23 |
+| A | 13 | 0 | 0 | 22 |
 | B | 3 | 0 | 0 | 14 |
 | C | 3 | 0 | 0 | 14 |
 | D | 2 | 0 | 0 | 12 |
@@ -17,13 +17,14 @@
 - none
 
 ## Next ready task per role
-- A: A-W1-99 - Gate G1
-- B: nothing ready
-- C: nothing ready
-- D: nothing ready
+- A: A-W2-01 - AckTracker
+- B: B-W2-01 - StreamManager: streams, open and write
+- C: C-W2-01 - ACK processing in Recovery
+- D: D-W2-01 - Handshake client side and message parsing
 - E: E-W1-99 - Verification note for gate G1
 
 ## Recently finished
+- A-W1-99 - Gate G1 (2026-11-27 08:56:28)
 - E-W1-06 - Python throughput ceiling (2026-11-27 08:50:49)
 - E-W1-05 - Check netem on this machine (human steps inside) (2026-11-26 16:32:27)
 - E-W1-04 - G1 test: two Connection stubs exchange PING (2026-11-26 15:56:15)
@@ -38,4 +39,3 @@
 - B-W1-03 - Property tests for reassembly (R2) (2026-11-26 13:09:41)
 - B-W1-02 - RecvStream with offset reassembly (2026-11-26 13:05:22)
 - B-W1-01 - SendStream (2026-11-26 12:33:56)
-- A-W1-12 - Connection stub that exchanges PING (2026-11-26 12:13:06)

@@ -1218,3 +1218,33 @@ _Finished: 2026-11-27 09:02:59_
 8. Stop. Do not start another task unless a human asks.
 
 ---
+
+## C-W2-01 - ACK processing in Recovery
+_Finished: 2026-11-27 09:07:47_
+
+**Files**
+- src/quiclite/core/recovery/loss.py: implemented `__init__`, `on_packet_sent`, `on_ack_received` and `can_send`; `on_timeout` and `next_timeout` stay stubs for task C-W2-03.
+- tests/unit/recovery/test_recovery_ack.py: new file with five ACK-processing tests.
+- progress/journal/C-W2-01.md: this journal.
+- progress/status.json: modified only by the helper script, not by hand.
+
+**What to do**
+1. From the repository root check the ground: `git status --short` (empty) and `git branch --show-current`.
+2. Start the task: `python scripts/agentkit.py start C-W2-01`. Expected: `STARTED C-W2-01` and the task text.
+3. Make the branch: `git switch -c c/C-W2-01`. Expected: a new branch is created.
+4. Edit `src/quiclite/core/recovery/loss.py`. Keep the frozen signatures. In `__init__`, set `bytes_in_flight = 0`, `cwnd = 12000` (`10 * 1200`), `ssthresh = float("inf")`, `probe_needed = False`, and build a `RttEstimator` and a `SentPackets` helper; copy the estimator's initial `smoothed_rtt`. In `on_packet_sent`, ignore non-ack-eliciting packets; otherwise add a `SentPacket` with `time_sent=now`, `size` and a copy of `frames`, increase `bytes_in_flight` by `size`, and remember `last_ack_eliciting_time`. In `on_ack_received`, use `SentPackets.in_ranges(ack.ranges)`; if empty, return `AckResult([], [])`; if `ack.largest` is among the newly acked, call `RttEstimator.update(now - time_sent, ack.delay_us / 1e6, config.max_ack_delay)` and refresh `self.smoothed_rtt`; pop each acked packet, subtract its size from `bytes_in_flight`, raise `largest_acked`, and return `AckResult(acked, [])`. `can_send` returns `True` for now. Leave `on_timeout` and `next_timeout` as stubs.
+5. Create `tests/unit/recovery/test_recovery_ack.py` with five tests: (a) send pns 0..4 of 1200 bytes at t=0, ACK `AckFrame(largest=4, delay_us=0, ranges=((0, 4),))` at t=0.1 — expect five acked, empty lost, `bytes_in_flight == 0`, `largest_acked == 4`, `smoothed_rtt == 0.1`; (b) ACK again — expect empty acked/lost and unchanged RTT; (c) send pn 0 then pn 5, ACK pn 0 with `largest=0` at t=0.1, then ACK range `(5, 5)` with `largest=0` at t=0.5 — expect pn 5 acked but `smoothed_rtt` still 0.1; (d) send a non-ack-eliciting packet — expect it is not stored and no RTT sample; (e) `can_send` returns True.
+6. Run the checks (each must exit 0):
+
+   ```
+   python scripts/agentkit.py run -- pytest tests/unit/recovery/test_recovery_ack.py
+   python scripts/agentkit.py run -- make types
+   python scripts/agentkit.py run -- make check
+   ```
+
+   Expected: `5 passed`, mypy "Success: no issues found in 22 source files", and `make check` ending in `219 passed` (includes the five new tests).
+   Why: `run --` records the real command, exit code and output; `make check` also proves earlier work still passes.
+7. Fill this journal, then `python scripts/agentkit.py done C-W2-01` (expect `DONE`), commit with `git add -A` and `git commit -m "C-W2-01: ACK processing in Recovery"`, and push the branch.
+8. Stop. Do not start another task unless a human asks.
+
+---

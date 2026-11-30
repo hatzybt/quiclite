@@ -1554,3 +1554,28 @@ _Finished: 2026-11-30 12:28:10_
 6. Optional measurement: `python scripts/agentkit.py run -- python -c "import sys; sys.path.insert(0,'tests/sim'); from test_sim_link_extra import _arrivals, _out_of_order; from collections import Counter; a=_arrivals(1234,10000,reorder=0.05); print('out_of_order', _out_of_order(a)); b=_arrivals(1234,10000,dup=0.02); print('duplicated', sum(1 for n in Counter(i for i,_ in b).values() if n>1), 'arrivals', len(b))"` -> `out_of_order 488` and `duplicated 201 arrivals 10201`. Why: shows the real probabilities behind the test bounds.
 
 ---
+
+## E-W2-02 - qlog sink
+_Finished: 2026-11-30 12:31:25_
+
+**Files**
+- tools/qlog_sink.py: new file. `QlogFile(path)` opens a JSON-lines file for appending, `__call__(event)` writes one `json.dumps` line and flushes every 100 events, `close()` flushes/closes and makes later writes raise `ValueError`, and `__enter__`/`__exit__` make it a context manager. `read_qlog(path)` returns all stored events as dicts. `QlogMemory` collects events on `events` for tests.
+- tests/sim/test_qlog_sink.py: new file with four tests: three events round-trip through a `with QlogFile(...)`, writing after `close()` raises `ValueError` and leaves the file unchanged, the 100th event is visible on disk before close, and `QlogMemory` keeps an event.
+- progress/journal/E-W2-02.md: this journal (goal, results, reproduce steps, step log).
+- progress/status.json: updated by the helper script, not edited by hand.
+
+**What to do**
+1. Make a branch: `git switch -c e/E-W2-02`. Why: keep this task's work separate.
+2. Create `tools/qlog_sink.py`. Import `json`, `Path`, `TracebackType`, and `Any`. Define `QlogFile` with `__init__(self, path: str | Path)` that opens the file in append text mode (`"a"`, utf-8) and sets `_count = 0`, `_closed = False`. Why: append mode keeps earlier events, and the flags track flushing and closing.
+3. In the same class add `__call__(self, event: dict) -> None`: if `self._closed`, raise `ValueError("qlog file is closed")`; else write `json.dumps(event) + "\n"`, increment `_count`, and call `self._file.flush()` when `_count % 100 == 0`. Why: one event per JSON line, periodic flush for long runs, and no silent writes after close.
+4. Add `close()` (close the file once and mark it closed), `__enter__()` returning `self`, and `__exit__(...)` calling `close()`. Add module-level `read_qlog(path) -> list[dict]` that opens the file for reading and returns `[json.loads(line) for line in file if line.strip()]`. Add `QlogMemory` with `self.events = []` and `__call__` that appends the event. Why: `with QlogFile(p) as qlog:` works as a `QlogSink`, and tests can read or inspect events easily.
+5. Create `tests/sim/test_qlog_sink.py` with four pytest tests using `tmp_path`: (a) write three `{"t", "name", "data"}` events via `with QlogFile(path)` and assert `read_qlog(path) == events`; (b) write one event, `close()`, then assert `pytest.raises(ValueError)` on another write and that `read_qlog(path)` still has only the first event; (c) write 100 events and assert `len(read_qlog(path)) == 100` before `close()` (proves the flush); (d) assert `QlogMemory()` stores an event on `.events`. Why: these cover round-trip, closed-file behaviour, flushing and the in-memory sink.
+6. Run each command and check the output:
+   ````text
+   python scripts/agentkit.py run -- pytest tests/sim/test_qlog_sink.py
+   python scripts/agentkit.py run -- pytest tests/sim -q
+   python scripts/agentkit.py run -- make check
+   ````
+   Expected (exit code 0 each): `4 passed in 0.15s` (time varies), 31 dots with `[100%]`, then ruff "All checks passed!", mypy "Success: no issues found in 22 source files", "imports ok", and `281 passed in 46.78s` (time varies). Why: proves the new sink works, the simulator suite is unaffected, and the whole project still passes lint, types, imports and tests.
+
+---

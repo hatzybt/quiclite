@@ -1,6 +1,6 @@
-# Progress report (generated 2026-11-30 12:28:10 - do not edit by hand)
+# Progress report (generated 2026-11-30 12:31:25 - do not edit by hand)
 
-**Overall: 40 / 114 required tasks done (35 %)**
+**Overall: 41 / 114 required tasks done (35 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
@@ -8,7 +8,7 @@
 | B | 8 | 0 | 0 | 9 |
 | C | 6 | 0 | 0 | 11 |
 | D | 4 | 0 | 0 | 10 |
-| E | 8 | 0 | 0 | 23 |
+| E | 9 | 0 | 0 | 22 |
 
 ## In progress
 - none
@@ -21,9 +21,10 @@
 - B: nothing ready
 - C: nothing ready
 - D: nothing ready
-- E: E-W2-02 - qlog sink
+- E: nothing ready
 
 ## Recently finished
+- E-W2-02 - qlog sink (2026-11-30 12:31:25)
 - E-W2-01 - Reorder, duplication, jitter (2026-11-30 12:28:10)
 - D-W2-02 - Handshake server side and idempotence (2026-11-27 11:53:21)
 - D-W2-01 - Handshake client side and message parsing (2026-11-27 10:54:07)
@@ -38,4 +39,3 @@
 - C-W2-01 - ACK processing in Recovery (2026-11-27 09:07:47)
 - B-W2-01 - StreamManager: streams, open and write (2026-11-27 09:02:59)
 - A-W1-99 - Gate G1 (2026-11-27 08:56:28)
-- E-W1-06 - Python throughput ceiling (2026-11-27 08:50:49)

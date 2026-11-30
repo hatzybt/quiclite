@@ -1,10 +1,10 @@
-# Progress report (generated 2026-11-30 12:31:25 - do not edit by hand)
+# Progress report (generated 2026-11-30 12:39:33 - do not edit by hand)
 
-**Overall: 41 / 114 required tasks done (35 %)**
+**Overall: 42 / 114 required tasks done (36 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
-| A | 14 | 0 | 0 | 21 |
+| A | 15 | 0 | 0 | 20 |
 | B | 8 | 0 | 0 | 9 |
 | C | 6 | 0 | 0 | 11 |
 | D | 4 | 0 | 0 | 10 |
@@ -17,13 +17,14 @@
 - none
 
 ## Next ready task per role
-- A: A-W2-02 - Connection receive path (plaintext)
+- A: A-W2-03 - Connection send path (plaintext) and qlog
 - B: nothing ready
 - C: nothing ready
 - D: nothing ready
 - E: nothing ready
 
 ## Recently finished
+- A-W2-02 - Connection receive path (plaintext) (2026-11-30 12:39:33)
 - E-W2-02 - qlog sink (2026-11-30 12:31:25)
 - E-W2-01 - Reorder, duplication, jitter (2026-11-30 12:28:10)
 - D-W2-02 - Handshake server side and idempotence (2026-11-27 11:53:21)
@@ -38,4 +39,3 @@
 - E-W1-99 - Verification note for gate G1 (2026-11-27 09:11:51)
 - C-W2-01 - ACK processing in Recovery (2026-11-27 09:07:47)
 - B-W2-01 - StreamManager: streams, open and write (2026-11-27 09:02:59)
-- A-W1-99 - Gate G1 (2026-11-27 08:56:28)

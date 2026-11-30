@@ -1579,3 +1579,35 @@ _Finished: 2026-11-30 12:31:25_
    Expected (exit code 0 each): `4 passed in 0.15s` (time varies), 31 dots with `[100%]`, then ruff "All checks passed!", mypy "Success: no issues found in 22 source files", "imports ok", and `281 passed in 46.78s` (time varies). Why: proves the new sink works, the simulator suite is unaffected, and the whole project still passes lint, types, imports and tests.
 
 ---
+
+## A-W2-02 - Connection receive path (plaintext)
+_Finished: 2026-11-30 12:39:33_
+
+**Files**
+- src/quiclite/core/connection.py: replaced the PING-only stub `__init__` with StreamManager / Recovery / Handshake / AckTracker, an event deque, `crypto_queue`, a `pn` counter and a `closed` flag; implemented `receive_datagram` (spec 03 section 4), small private helpers (`_qlog`, `_emit_close`, `_maybe_handshake_done`, `_handle_frame`) and `next_event`; kept the week-1 PING send behaviour and added a few qlog events.
+- tests/unit/test_connection_receive.py: new, 10 tests using real wire encoders for STREAM, CRYPTO, ACK, PING and CLOSE plus duplicates, garbage, receive-window overflow and HandshakeDone.
+- progress/status.json and progress/journal/A-W2-02.md: written by the helper script, not edited by hand.
+
+**What to do**
+1. Read `docs/spec/03-algorithms.md` section 4 and the `core/connection.py` contract in `docs/spec/02-contracts.md`. Why: the receive steps and the method signatures are fixed there.
+2. Start the task with `python scripts/agentkit.py start A-W2-02` and switch to branch `a/A-W2-02`. Why: the helper creates the journal and keeps the work isolated.
+3. Look at the collaborators you must call: `AckTracker` (`src/quiclite/core/ack_tracker.py`), `StreamManager` (`src/quiclite/core/streams/manager.py`), `Recovery` (`src/quiclite/core/recovery/loss.py`), `Handshake` (`src/quiclite/core/crypto/handshake.py`) and the wire codecs. Why: their exact method names and return types are what your code must use.
+4. In `src/quiclite/core/connection.py`, build the helpers in `__init__`: `StreamManager(is_client, config)`, `Recovery(config)`, `Handshake(is_client, rng)`, `AckTracker()`, `deque()` for events, `[]` for `crypto_queue`, `pn = 0`, `closed = False`. Keep `config.encrypt = False` as the plaintext test mode.
+5. Implement `receive_datagram(data, now)` in this order: `decode_packet` (on `DecodeError`, `stats["decode_errors"] += 1` and return); if `closed`, return; server copies `cid` from the first packet; decode frames (bad plaintext HANDSHAKE frames -> drop silently); `ack_tracker.is_duplicate(pn)` -> `stats["duplicates"] += 1` and return; for each frame dispatch STREAM to `streams.on_stream_frame`, ACK to `recovery.on_ack_received` then `streams.on_frames_acked` / `on_frames_lost` plus re-queue lost `CryptoFrame`s, CRYPTO to `handshake.on_crypto` and queue the reply, PING counted, CLOSE emits one `Closed` and sets `closed`; on `ReceiveWindowExceeded` return without acking; otherwise `ack_tracker.on_packet_received(pn, now, ack_eliciting)`; then `streams.read_ready()` -> `StreamData` events; then emit `HandshakeDone` (client when keys appear, server on its first ONE_RTT packet).
+6. Implement `next_event()` as `events.popleft()` or `None` when empty.
+7. Run `python scripts/agentkit.py run -- pytest tests/unit/test_connection_receive.py -q`. Expect `10 passed`. If a test fails, read the traceback and fix the code (or the test data if the test itself is wrong).
+8. Run the final checks:
+   ```
+   python scripts/agentkit.py run -- pytest tests/unit/test_connection_receive.py
+   python scripts/agentkit.py run -- make types
+   python scripts/agentkit.py run -- make check
+   ```
+   Expect `10 passed in 0.13s`, then `Success: no issues found in 22 source files`, then ruff clean, `imports ok`, and `291 passed in 47.96s` (all exit 0).
+9. Fill sections 2-5 of this journal and run `python scripts/agentkit.py done A-W2-02`, then commit:
+   ```
+   python scripts/agentkit.py done A-W2-02
+   git add -A
+   git commit -m "A-W2-02: Connection receive path (plaintext)"
+   ```
+
+---

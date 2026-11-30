@@ -19,12 +19,18 @@ class SimLink:
         deliver: Callable[[bytes], None],
         delay: float = 0.025,
         loss: float = 0.0,
+        jitter: float = 0.0,
+        reorder: float = 0.0,
+        dup: float = 0.0,
     ) -> None:
         self.scheduler = scheduler
         self.rng = rng
         self.deliver = deliver
         self.delay = delay
         self.loss = loss
+        self.jitter = jitter
+        self.reorder = reorder
+        self.dup = dup
         self.filters: list[Filter] = []
 
     def send(self, data: bytes, now: float) -> None:
@@ -38,4 +44,14 @@ class SimLink:
         if self.rng.random() < self.loss:
             return
 
-        self.scheduler.at(now + self.delay, lambda data=data: self.deliver(data))
+        arrival = now + self.delay
+        if self.jitter:
+            arrival += self.rng.uniform(0.0, self.jitter)
+        if self.reorder and self.rng.random() < self.reorder:
+            arrival += 3 * self.delay
+
+        self.scheduler.at(arrival, lambda data=data: self.deliver(data))
+        if self.dup and self.rng.random() < self.dup:
+            self.scheduler.at(
+                arrival + self.delay / 2, lambda data=data: self.deliver(data)
+            )

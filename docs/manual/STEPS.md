@@ -1528,3 +1528,29 @@ _Finished: 2026-11-27 11:53:21_
 8. The whole handshake is a pure state machine: randomness and bytes come in as arguments, no sockets or clock are used. Both sides derive the same four HKDF keys from the same X25519 shared secret, with salt `client_pub || server_pub`, so one side's send key is the other's receive key. Replaying the first hello is cheap and safe because the server remembers the exact frame it already sent.
 
 ---
+
+## E-W2-01 - Reorder, duplication, jitter
+_Finished: 2026-11-30 12:28:10_
+
+**Files**
+- tools/sim/link.py: added `jitter`, `reorder`, `dup` keyword args (all default 0.0) to `SimLink.__init__` and stored them; `send()` now applies uniform jitter, a 3 x delay penalty when reordered, and an extra copy at `arrival + delay/2` when duplicated. With all three at 0.0 the old timing and RNG draws are unchanged.
+- tests/sim/test_sim_link_extra.py: new file with three seeded tests: ~5 % out-of-order arrivals at `reorder=0.05` over 10,000 packets, ~2 % duplicated indices at `dup=0.02` over 10,000 packets, and identical (index, time) sequences for the same seed with jitter + reorder + dup enabled.
+- progress/journal/E-W2-01.md: this journal (goal, results, reproduce steps, step log).
+- progress/status.json: updated by the helper script, not edited by hand.
+
+**What to do**
+1. Make a branch: `git switch -c e/E-W2-01`. Why: keep this task's work separate.
+2. Open `tools/sim/link.py`. In `SimLink.__init__`, add three keyword arguments after `loss`: `jitter: float = 0.0, reorder: float = 0.0, dup: float = 0.0`, and store each one on `self` (`self.jitter = jitter`, etc.). Why: defaults of 0.0 mean old callers behave exactly as before.
+3. Still in `send()`, replace the single `self.scheduler.at(now + self.delay, ...)` call with: `arrival = now + self.delay`; if `self.jitter`, add `self.rng.uniform(0.0, self.jitter)`; if `self.reorder` and `self.rng.random() < self.reorder`, add `3 * self.delay`; schedule the main delivery at `arrival`; then if `self.dup` and `self.rng.random() < self.dup`, schedule a second delivery at `arrival + self.delay / 2`. Why: each new random draw is guarded by its feature, so with the old defaults no extra random numbers are consumed and the old tests still pass.
+4. Create `tests/sim/test_sim_link_extra.py` with a helper `_arrivals(seed, count, **kwargs)` that sends packets numbered 0..count-1 at time 0.0 through a `SimLink` with a `Scheduler` and `random.Random(seed)`, records `(packet_index, scheduler.now)` on delivery, then drains the scheduler. Add three tests: (a) `_out_of_order()` counts deliveries whose index is smaller than an already-seen higher index; assert 400 < count < 600 for `reorder=0.05`, 10,000 packets, seed 1234; (b) `Counter` the delivered indices and assert 150 < number delivered twice < 250 for `dup=0.02`, 10,000 packets, seed 1234; (c) assert two runs with seed 99, `jitter=0.01, reorder=0.1, dup=0.05` give identical arrival lists, and seed 100 differs. Why: the counts prove the probabilities work and the seed check proves determinism.
+5. Run these commands one at a time, each recorded with the helper:
+   ````text
+   python scripts/agentkit.py run -- pytest tests/sim/test_sim_link.py -q
+   python scripts/agentkit.py run -- pytest tests/sim/test_sim_link_extra.py -q
+   python scripts/agentkit.py run -- pytest tests/sim
+   python scripts/agentkit.py run -- make check
+   ````
+   Expected output (exit code 0 for each): `...... [100%]` (old tests), `... [100%]` (new tests), `27 passed in 0.24s` (time varies; the task's Done-when command), then ruff "All checks passed!", mypy "Success: no issues found in 22 source files", "imports ok", and `277 passed in 47.06s` (time varies). Why: this proves old behaviour, new behaviour, the full simulator suite, and the whole project all still work.
+6. Optional measurement: `python scripts/agentkit.py run -- python -c "import sys; sys.path.insert(0,'tests/sim'); from test_sim_link_extra import _arrivals, _out_of_order; from collections import Counter; a=_arrivals(1234,10000,reorder=0.05); print('out_of_order', _out_of_order(a)); b=_arrivals(1234,10000,dup=0.02); print('duplicated', sum(1 for n in Counter(i for i,_ in b).values() if n>1), 'arrivals', len(b))"` -> `out_of_order 488` and `duplicated 201 arrivals 10201`. Why: shows the real probabilities behind the test bounds.
+
+---

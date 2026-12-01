@@ -49,3 +49,10 @@ python scripts/agentkit.py list --role A   # all tasks of a role
 ## How to talk to the human
 Short and plain. When finished: `Task <ID> done. Journal: progress/journal/<ID>.md. Next task: <ID> - <title>.`
 When blocked: say exactly which command failed, what you tried (3 attempts), and what you need.
+
+## Token-Saving & Scripting Protocol
+1. **Offload Deterministic Tasks to Scripts:** Never use multi-step tool calls or LLM reasoning for repetitive, mechanical tasks (e.g., file formatting, log parsing, bulk renaming, data filtering, running test suites). Write a concise Python or Bash script to execute the task in one shot.
+2. **Filter Output Before Reading:** When running scripts or CLI commands that produce large outputs (like build logs or test runs), pipe or filter the output within the script so only errors, summaries, or relevant lines enter your context window.
+3. **Reuse & Save Scripts:** If a task will be performed more than once, save the script to a local `./scripts/` directory and document its usage briefly so it can be executed directly without regenerating code.
+4. **Minimize Verbosity:** Keep explanations, status updates, and code comments brief. Return only the necessary diff or final result.
+

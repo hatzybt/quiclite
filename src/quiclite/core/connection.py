@@ -75,7 +75,9 @@ class Connection:
         self.ack_tracker = AckTracker()
 
         self.events: deque[Event] = deque()
-        self.crypto_queue: list[CryptoFrame] = []
+        # 03 section 4 step 10 / section 2 step 5: the client queues its ClientHello
+        # on construction; the server queues nothing until a ClientHello arrives.
+        self.crypto_queue: list[CryptoFrame] = list(self.handshake.start())
         self.pn = 0
         self.closed = False
         self._handshake_done_emitted = False
@@ -273,14 +275,19 @@ class Connection:
             return [datagram]
 
         out: list[bytes] = []
+        # 3e / ADR-0001 item 11: one PTO sends TWO probe packets, so count them here
+        # and clear recovery.probe_needed only after both have been built.
+        probes_left = 2 if self.recovery.probe_needed else 0
+
         for _ in range(_MAX_PACKETS_PER_CALL):
             frames: list[Frame] = []
-            # 3. The client's first datagram (the ClientHello) is padded to full size.
+            # 3a. The client's first datagram (the ClientHello) is padded to full size.
             pad_to = (
                 self.config.max_datagram_size
                 if self.is_client and not self._first_datagram_sent
                 else None
             )
+            flags = FLAG_HANDSHAKE if pad_to is not None else FLAG_ONE_RTT
 
             # 3b. An ACK when one is due; ACK-only packets are not tracked by recovery.
             if self.ack_tracker.should_send_ack():
@@ -289,32 +296,54 @@ class Connection:
                     frames.append(ack)
                     self.ack_tracker.on_ack_sent()
 
-            # The client's padded first datagram is its ClientHello (a HANDSHAKE packet).
-            flags = FLAG_HANDSHAKE if pad_to is not None else FLAG_ONE_RTT
             if self.crypto_queue:
                 # 3c. Queued CRYPTO goes out in a plaintext HANDSHAKE packet.
                 frames.extend(self.crypto_queue)
                 self.crypto_queue.clear()
                 flags = FLAG_HANDSHAKE
             elif self.handshake.keys is not None and (
-                self.recovery.can_send(self.config.max_datagram_size)
-                or self.recovery.probe_needed
+                self.recovery.can_send(self.config.max_datagram_size) or probes_left > 0
             ):
                 # 3d. Stream data waits until the handshake completed (no 0-RTT).
-                budget = self.config.max_datagram_size - HEADER_LEN
-                if self._is_sealed(FLAG_ONE_RTT):
-                    budget -= AEAD_TAG_LEN
-                used = sum(encoded_size(frame) for frame in frames)
-                frames.extend(self.streams.pop_frames(max(0, budget - used)))
+                frames.extend(self.streams.pop_frames(self._budget_left(frames, flags)))
 
+            # 3e. A probe packet must be ack-eliciting: CRYPTO, else data, else PING.
+            if probes_left > 0 and not any(is_ack_eliciting(frame) for frame in frames):
+                probe_frames = self._probe_frames(self._budget_left(frames, flags))
+                if any(isinstance(frame, CryptoFrame) for frame in probe_frames):
+                    flags = FLAG_HANDSHAKE  # CRYPTO may only travel in a HANDSHAKE packet
+                frames.extend(probe_frames)
+
+            # 3f. Nothing to send: stop the loop (the padded first datagram is the exception).
             if not frames and pad_to is None:
                 break
 
             out.append(self._emit_packet(frames, flags, now, pad_to=pad_to))
             if pad_to is not None:
                 self._first_datagram_sent = True
+            if probes_left > 0:
+                probes_left -= 1
 
+        if probes_left == 0:
+            self.recovery.probe_needed = False
         return out
+
+    def _budget_left(self, frames: Sequence[Frame], flags: int) -> int:
+        """Bytes a new frame may still use in this packet (03 section 3 step a)."""
+        budget = self.config.max_datagram_size - HEADER_LEN
+        if self._is_sealed(flags):
+            budget -= AEAD_TAG_LEN
+        return max(0, budget - sum(encoded_size(frame) for frame in frames))
+
+    def _probe_frames(self, max_bytes: int) -> list[Frame]:
+        """Build one PTO probe (ADR-0001 item 11): CRYPTO first, then data, then PING."""
+        if self.handshake.keys is None:
+            # Handshake not done: resend the ClientHello (a server has nothing to resend;
+            # it repairs a lost ServerHello when the repeated ClientHello arrives).
+            hellos: list[Frame] = list(self.handshake.start())
+            return hellos if hellos else [PingFrame()]
+        frames: list[Frame] = list(self.streams.pop_frames(max_bytes))
+        return frames if frames else [PingFrame()]
 
     def next_timeout(self) -> float | None:
         return None

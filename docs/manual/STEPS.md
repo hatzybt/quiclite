@@ -1639,3 +1639,34 @@ _Finished: 2026-12-01 10:11:23_
 9. Fill sections 2-5, run `python scripts/agentkit.py done A-W2-03` and commit.
 
 ---
+
+## A-W2-04 - Wire handshake, streams and recovery together
+_Finished: 2026-12-01 11:24:16_
+
+**Files**
+- `src/quiclite/core/connection.py`: queued `self.handshake.start()` into `self.crypto_queue` in `__init__`; added two-packet PTO probe logic (`probes_left`, `_budget_left`, `_probe_frames`) in `datagrams_to_send` while keeping `AckResult` routing in `_handle_frame` and `HandshakeDone` emission in `_maybe_handshake_done`.
+- `tests/unit/test_connection_pair.py`: new, 9 plaintext client-server pair tests (no simulator) covering ClientHello queuing, ServerHello reply, `HandshakeDone` emission, `b"hello"` stream delivery, ACK/loss routing (`on_frames_acked` / `on_frames_lost`), and PTO probes.
+- `tests/sim/test_g1_ping.py`: retired (deleted) obsolete Week-1 PING-stub simulator test per human lead instruction.
+- `tests/unit/test_connection_ping.py`: retired obsolete Week-1 PING-exchange tests while keeping CID-learning, decode-error, and unknown-stats tests (human permission granted).
+- `tests/unit/test_connection_receive.py`: updated `test_client_crypto_installs_keys_and_emits_handshake_done` to flush the initial `ClientHello` first and `test_ack_heals_and_requeues_lost_crypto_frames` to use a server connection (human permission granted).
+- `tests/unit/test_connection_send.py`: updated `test_qlog_packet_sent_has_the_fixed_fields` to use a server connection so packet 0 is an ACK-only non-ack-eliciting packet (human permission granted).
+- `progress/status.json`, `progress/PROGRESS.md`, `progress/BLOCKERS.md`, and `progress/journal/A-W2-04.md`: updated by `agentkit.py` and journal completion.
+
+**What to do**
+1. Read `docs/spec/03-algorithms.md` sections 3, 4, and 8 plus `docs/adr/0001-*` (item 11 on PTO probes). Why: those rules fix when `ClientHello` is queued, when `HandshakeDone` fires, how `AckResult` flows to streams/crypto, and what two PTO probes must carry.
+2. Start the task and switch to the branch:
+   ```bash
+   python scripts/agentkit.py start A-W2-04
+   git switch -c a/A-W2-04
+   ```
+   Why: `agentkit.py` creates the journal and the branch isolates your edits.
+3. Update `src/quiclite/core/connection.py` (see that file for the full code). Key idea: in `Connection.__init__`, initialize `self.crypto_queue = list(self.handshake.start())` so a client immediately queues its `ClientHello` while a server starts empty; in `_handle_frame` for `AckFrame`, pass `result.acked` to `streams.on_frames_acked` and `result.lost` to `streams.on_frames_lost` (and re-append lost `CryptoFrame`s to `crypto_queue`); in `datagrams_to_send`, set `probes_left = 2 if self.recovery.probe_needed else 0`, allow `streams.pop_frames` when `probes_left > 0`, and if a probe packet has no ack-eliciting frame yet call `_probe_frames` (resend `ClientHello` if no keys, else `streams.pop_frames`, else `PingFrame`), clearing `recovery.probe_needed` once `probes_left == 0`.
+4. Add `tests/unit/test_connection_pair.py` with an in-test round loop (`_run_rounds` / `_run_until_handshake`) using `Config(encrypt=False)` that passes datagrams between a client and server until both emit `HandshakeDone`, sends `b"hello"` on stream 0 and checks `StreamData(0, b"hello", False)`, and tests ACKed vs lost stream retransmission and two-packet PTO probes. Why: this proves handshake, streams, and recovery work together without needing the simulator.
+5. Run the `Done when:` commands:
+   ```bash
+   python scripts/agentkit.py run -- pytest tests/unit/test_connection_pair.py
+   python scripts/agentkit.py run -- make check
+   ```
+   Expected output: `9 passed in 0.24s` for the pair tests, and `All checks passed!`, `Success: no issues found in 22 source files`, `imports ok`, and `302 passed in 52.46s` (both exit code 0).
+
+---

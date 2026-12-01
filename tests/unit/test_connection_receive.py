@@ -96,6 +96,7 @@ def test_ping_is_ack_eliciting_but_emits_no_app_event() -> None:
 
 def test_client_crypto_installs_keys_and_emits_handshake_done() -> None:
     conn = _conn()
+    conn.datagrams_to_send(0.0)  # flush the initial ClientHello queued on construction
     conn.receive_datagram(_packet([_server_hello()], pn=3), 1.0)
 
     assert conn.handshake.keys is not None
@@ -118,7 +119,7 @@ def test_server_crypto_queues_reply_and_one_rtt_finishes_handshake() -> None:
 
 
 def test_ack_heals_and_requeues_lost_crypto_frames() -> None:
-    conn = _conn()
+    conn = _conn(is_client=False)
     lost_crypto = CryptoFrame(0, b"lost")
     conn.recovery.on_packet_sent(1, 0.0, 100, True, [lost_crypto])
     conn.recovery.on_packet_sent(2, 0.0, 100, True, [])

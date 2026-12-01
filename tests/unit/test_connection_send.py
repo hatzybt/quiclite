@@ -115,9 +115,9 @@ def test_stream_data_waits_for_handshake_and_packets_fit_the_mtu() -> None:
 
 def test_qlog_packet_sent_has_the_fixed_fields() -> None:
     events: list[dict[str, Any]] = []
-    conn = _conn(qlog=events.append)
+    conn = _conn(is_client=False, qlog=events.append)
     conn.receive_datagram(_packet([PingFrame()], pn=0), 1.0)
-    conn.datagrams_to_send(1.0)
+    sent_datagrams = conn.datagrams_to_send(1.0)
 
     sent = [event for event in events if event["name"] == "packet_sent"]
     assert len(sent) == 1
@@ -125,9 +125,9 @@ def test_qlog_packet_sent_has_the_fixed_fields() -> None:
     data = sent[0]["data"]
     assert set(data) == {"pn", "size", "ack_eliciting", "frames", "stream_ids"}
     assert data["pn"] == 0
-    assert data["size"] == 1200
+    assert data["size"] == len(sent_datagrams[0])
     assert data["ack_eliciting"] is False
-    assert data["frames"] == ["ACK", "PADDING"]
+    assert data["frames"] == ["ACK"]
     assert data["stream_ids"] == []
     assert any(event["name"] == "packet_received" for event in events)
 

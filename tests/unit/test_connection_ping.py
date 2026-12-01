@@ -1,4 +1,4 @@
-"""Tests for the minimal PING exchange in Connection (task A-W1-12)."""
+"""Tests for basic Connection CID learning, decode errors, and stats (retired PING stub)."""
 
 from __future__ import annotations
 
@@ -16,47 +16,9 @@ def _server() -> Connection:
     return Connection(is_client=False, config=Config(), rng=random.Random(1), now=0.0)
 
 
-def test_client_ping_reaches_server() -> None:
-    """The client's first datagram is one HANDSHAKE packet carrying a PING."""
-    client = _client()
-    server = _server()
-    datagrams = client.datagrams_to_send(0.0)
-    assert len(datagrams) == 1
-    server.receive_datagram(datagrams[0], 0.0)
-    assert server.stats["pings_received"] == 1
-    assert client.stats["pings_received"] == 0
-
-
-def test_server_reply_reaches_client() -> None:
-    """The server answers with one PING after the first packet; both count one PING."""
-    client = _client()
-    server = _server()
-    server.receive_datagram(client.datagrams_to_send(0.0)[0], 0.0)
-    replies = server.datagrams_to_send(0.0)
-    assert len(replies) == 1
-    client.receive_datagram(replies[0], 0.0)
-    assert client.stats["pings_received"] == 1
-    assert server.stats["pings_received"] == 1
-
-
-def test_client_sends_exactly_one_ping() -> None:
-    """The client's second datagrams_to_send call returns no datagrams."""
-    client = _client()
-    assert len(client.datagrams_to_send(0.0)) == 1
-    assert client.datagrams_to_send(0.0) == []
-
-
 def test_server_sends_nothing_before_receiving() -> None:
     """The server has no reason to talk until a packet arrives."""
     server = _server()
-    assert server.datagrams_to_send(0.0) == []
-
-
-def test_server_sends_exactly_one_ping() -> None:
-    """The server pings once and then stays quiet."""
-    server = _server()
-    server.receive_datagram(_client().datagrams_to_send(0.0)[0], 0.0)
-    assert len(server.datagrams_to_send(0.0)) == 1
     assert server.datagrams_to_send(0.0) == []
 
 

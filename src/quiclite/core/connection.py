@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import defaultdict, deque
+from collections.abc import Sequence
 from typing import Any
 
 from quiclite.core.ack_tracker import AckTracker
@@ -28,20 +29,26 @@ from quiclite.wire.frames import (
     CloseFrame,
     CryptoFrame,
     Frame,
+    PaddingFrame,
     PingFrame,
     StreamFrame,
     decode_frames,
-    encode_frame,
+    encode_frames,
+    encoded_size,
     is_ack_eliciting,
 )
 from quiclite.wire.header import (
+    AEAD_TAG_LEN,
     FLAG_HANDSHAKE,
     FLAG_ONE_RTT,
     HEADER_LEN,
     Header,
     decode_packet,
+    encode_header,
     encode_packet,
 )
+
+_MAX_PACKETS_PER_CALL = 20
 
 
 class Connection:
@@ -60,8 +67,8 @@ class Connection:
         self.cid = rng.randbytes(8) if is_client else b"\x00" * 8
         self.stats: defaultdict[str, int] = defaultdict(int)
 
-        # Helpers from the spec (03 section 4). All are sans-I/O: time and randomness
-        # come in as arguments, never from the modules themselves.
+        # Helpers from the spec (03 sections 3 and 4). All are sans-I/O: time and
+        # randomness come in as arguments, never from the modules themselves.
         self.streams = StreamManager(is_client, config)
         self.recovery = Recovery(config)
         self.handshake = Handshake(is_client, rng)
@@ -73,10 +80,11 @@ class Connection:
         self.closed = False
         self._handshake_done_emitted = False
         self._key_installed_logged = False
+        self._first_datagram_sent = False
+        self._pending_close: CloseFrame | None = None
         self._received_packet = False
-        self._ping_sent = False
 
-    def _qlog(self, name: str, data: dict[str, Any], now: float) -> None:
+    def _qlog(self, now: float, name: str, data: dict[str, Any]) -> None:
         if self.qlog is not None:
             self.qlog({"t": now, "name": name, "data": data})
 
@@ -86,7 +94,7 @@ class Connection:
             return
         self.closed = True
         self.events.append(Closed(error_code, reason))
-        self._qlog("connection_closed", {"error_code": error_code, "reason": reason}, now)
+        self._qlog(now, "connection_closed", {"error_code": error_code, "reason": reason})
 
     def _maybe_handshake_done(self, flags: int, now: float) -> None:
         """03 section 4 step 10: client on keys, server on its first ONE_RTT packet."""
@@ -100,7 +108,58 @@ class Connection:
         self.events.append(HandshakeDone())
         if self.handshake.keys is not None and not self._key_installed_logged:
             self._key_installed_logged = True
-            self._qlog("key_installed", {}, now)
+            self._qlog(now, "key_installed", {})
+
+    def _is_sealed(self, flags: int) -> bool:
+        return (
+            flags == FLAG_ONE_RTT
+            and self.config.encrypt
+            and self.handshake.keys is not None
+        )
+
+    @staticmethod
+    def _frame_names(frames: Sequence[Frame]) -> list[str]:
+        """qlog uses short upper-case names, e.g. STREAM, ACK, CRYPTO, CLOSE."""
+        return [type(frame).__name__.removesuffix("Frame").upper() for frame in frames]
+
+    def _emit_packet(
+        self, frames: list[Frame], flags: int, now: float, pad_to: int | None = None
+    ) -> bytes:
+        """Encode, protect, track and qlog one outgoing packet (03 section 3 steps g-h)."""
+        if pad_to is not None:
+            used = HEADER_LEN + (AEAD_TAG_LEN if self._is_sealed(flags) else 0)
+            used += sum(encoded_size(frame) for frame in frames)
+            if used < pad_to:
+                frames = [*frames, PaddingFrame(pad_to - used)]
+
+        header = Header(flags=flags, cid=self.cid, pn=self.pn)
+        header_bytes = encode_header(header)
+        plaintext = encode_frames(frames)
+        if self._is_sealed(flags):
+            assert self.handshake.keys is not None  # guaranteed by _is_sealed
+            body = self.handshake.keys.seal(header_bytes, self.pn, plaintext)
+        else:
+            body = plaintext
+        datagram = encode_packet(header, body)
+
+        pn = self.pn
+        self.pn += 1
+        ack_eliciting = any(is_ack_eliciting(frame) for frame in frames)
+        if ack_eliciting:
+            self.recovery.on_packet_sent(pn, now, len(datagram), True, frames)
+        self.stats["packets_sent"] += 1
+        self._qlog(
+            now,
+            "packet_sent",
+            {
+                "pn": pn,
+                "size": len(datagram),
+                "ack_eliciting": ack_eliciting,
+                "frames": self._frame_names(frames),
+                "stream_ids": [f.stream_id for f in frames if isinstance(f, StreamFrame)],
+            },
+        )
+        return datagram
 
     def _handle_frame(self, frame: Frame, now: float) -> None:
         """03 section 4 step 6: dispatch one frame in the order it appeared."""
@@ -142,7 +201,7 @@ class Connection:
         self._received_packet = True
 
         # 3. Plaintext mode: HANDSHAKE is always plain and ONE_RTT is plain when
-        # config.encrypt is False. Sealing is week 3's job.
+        # config.encrypt is False.
         sealed = header.flags == FLAG_ONE_RTT and self.config.encrypt
         if sealed:
             keys = self.handshake.keys
@@ -152,7 +211,7 @@ class Connection:
                 body = keys.open(data[:HEADER_LEN], header.pn, body)
             except AuthError:
                 self.stats["auth_failures"] += 1
-                self._qlog("auth_failure", {"pn": header.pn}, now)
+                self._qlog(now, "auth_failure", {"pn": header.pn})
                 return
 
         # 4. Bad frames close a sealed packet; a bad plaintext HANDSHAKE is dropped.
@@ -180,30 +239,82 @@ class Connection:
         # 8. A packet we kept is recorded (and will be acked by the send path).
         self.ack_tracker.on_packet_received(header.pn, now, ack_eliciting)
         self.stats["packets_received"] += 1
-        self._qlog("packet_received", {"pn": header.pn, "size": len(data)}, now)
+        self._qlog(now, "packet_received", {"pn": header.pn, "size": len(data)})
 
         # 9. In-order stream bytes become app events.
         for stream_id, stream_data, fin in self.streams.read_ready():
             self.events.append(StreamData(stream_id, stream_data, fin))
             self._qlog(
+                now,
                 "stream_data",
                 {"stream_id": stream_id, "nbytes": len(stream_data), "fin": fin},
-                now,
             )
 
         # 10. Tell the app when the handshake finished.
         self._maybe_handshake_done(header.flags, now)
 
     def datagrams_to_send(self, now: float) -> list[bytes]:
-        if self.is_client:
-            if self._ping_sent:
-                return []
-        elif not self._received_packet or self._ping_sent:
+        """Build plaintext datagrams following docs/spec/03-algorithms.md section 3."""
+        if self.closed:
             return []
-        self._ping_sent = True
-        header = Header(flags=FLAG_HANDSHAKE, cid=self.cid, pn=self.pn)
-        self.pn += 1
-        return [encode_packet(header, encode_frame(PingFrame()))]
+
+        # Step 1: a pending close goes out alone, once, then the connection closes.
+        if self._pending_close is not None:
+            close_frame = self._pending_close
+            self._pending_close = None
+            flags = FLAG_ONE_RTT if self.handshake.keys is not None else FLAG_HANDSHAKE
+            datagram = self._emit_packet([close_frame], flags, now)
+            self.closed = True
+            self._qlog(
+                now,
+                "connection_closed",
+                {"error_code": close_frame.error_code, "reason": close_frame.reason},
+            )
+            return [datagram]
+
+        out: list[bytes] = []
+        for _ in range(_MAX_PACKETS_PER_CALL):
+            frames: list[Frame] = []
+            # 3. The client's first datagram (the ClientHello) is padded to full size.
+            pad_to = (
+                self.config.max_datagram_size
+                if self.is_client and not self._first_datagram_sent
+                else None
+            )
+
+            # 3b. An ACK when one is due; ACK-only packets are not tracked by recovery.
+            if self.ack_tracker.should_send_ack():
+                ack = self.ack_tracker.build_ack(now)
+                if ack is not None:
+                    frames.append(ack)
+                    self.ack_tracker.on_ack_sent()
+
+            # The client's padded first datagram is its ClientHello (a HANDSHAKE packet).
+            flags = FLAG_HANDSHAKE if pad_to is not None else FLAG_ONE_RTT
+            if self.crypto_queue:
+                # 3c. Queued CRYPTO goes out in a plaintext HANDSHAKE packet.
+                frames.extend(self.crypto_queue)
+                self.crypto_queue.clear()
+                flags = FLAG_HANDSHAKE
+            elif self.handshake.keys is not None and (
+                self.recovery.can_send(self.config.max_datagram_size)
+                or self.recovery.probe_needed
+            ):
+                # 3d. Stream data waits until the handshake completed (no 0-RTT).
+                budget = self.config.max_datagram_size - HEADER_LEN
+                if self._is_sealed(FLAG_ONE_RTT):
+                    budget -= AEAD_TAG_LEN
+                used = sum(encoded_size(frame) for frame in frames)
+                frames.extend(self.streams.pop_frames(max(0, budget - used)))
+
+            if not frames and pad_to is None:
+                break
+
+            out.append(self._emit_packet(frames, flags, now, pad_to=pad_to))
+            if pad_to is not None:
+                self._first_datagram_sent = True
+
+        return out
 
     def next_timeout(self) -> float | None:
         return None
@@ -218,10 +329,12 @@ class Connection:
         return self.events.popleft()
 
     def open_stream(self) -> int:
-        raise NotImplementedError
+        return self.streams.open_stream()
 
     def send(self, stream_id: int, data: bytes, fin: bool = False) -> None:
-        raise NotImplementedError
+        self.streams.write(stream_id, data, fin)
 
     def close(self, error_code: int = 0, reason: str = "") -> None:
-        raise NotImplementedError
+        if self.closed or self._pending_close is not None:
+            return
+        self._pending_close = CloseFrame(error_code, reason)

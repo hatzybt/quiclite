@@ -1611,3 +1611,31 @@ _Finished: 2026-11-30 12:39:33_
    ```
 
 ---
+
+## A-W2-03 - Connection send path (plaintext) and qlog
+_Finished: 2026-12-01 10:11:23_
+
+**Files**
+- src/quiclite/core/connection.py: replaced the week-1 PING-only `datagrams_to_send` with the spec 03 section 3 send loop (ACK, CRYPTO in HANDSHAKE, STREAM in ONE_RTT after handshake, padded first client datagram, recovery tracking, pn via `_emit_packet`, at most 20 packets); added `_is_sealed`, `_frame_names`, `_emit_packet`; implemented `open_stream`, `send`, `close` (one pending CloseFrame); changed `_qlog` to `(now, name, data)` and emit `packet_sent`; receive path kept intact with its qlog calls updated.
+- tests/unit/test_connection_send.py: new, 9 tests using real wire encoders for the 1200-byte first datagram, queued CRYPTO, pn order, ACK-only packets, stream waiting for handshake plus MTU, qlog fields and stream_ids, open_stream/send, and close.
+- progress/status.json and progress/journal/A-W2-03.md: written by the helper script, not edited by hand.
+
+**What to do**
+1. Read `docs/spec/03-algorithms.md` section 3 and the qlog table in `docs/spec/02-contracts.md`. Why: the send steps and qlog field names are pinned there.
+2. Start with `python scripts/agentkit.py start A-W2-03` and create branch `a/A-W2-03`. Why: the helper makes the journal and isolates the work.
+3. Start from the A-W2-02 `connection.py` (receive path already done). Add `PaddingFrame`, `encode_frames`, `encoded_size`, `encode_header`, `AEAD_TAG_LEN` to the imports. Why: the send path needs the wire encoders and the header length to compute the payload budget.
+4. Add a private `_emit_packet(frames, flags, now, pad_to=None)`: pad with `PaddingFrame` up to `pad_to`, build the header with the current `pn`, seal only when ONE_RTT + `config.encrypt` + keys exist, `pn += 1`, call `recovery.on_packet_sent` only for ack-eliciting frames, increment `stats["packets_sent"]`, and qlog `packet_sent` with `pn, size, ack_eliciting, frames, stream_ids`.
+5. Rewrite `datagrams_to_send(now)`: return `[]` when closed; if a close is pending emit exactly one CloseFrame packet and set `closed`; otherwise loop at most 20 times: add an ACK when `ack_tracker.should_send_ack()` (then `on_ack_sent()`), add all `crypto_queue` frames in a HANDSHAKE packet, else if keys exist and sending is allowed add `streams.pop_frames(budget)` for a ONE_RTT packet; the client's first datagram is padded to `config.max_datagram_size`; stop when no frames and no padding are needed.
+6. Make `open_stream`, `send`, `close` delegate to `streams.open_stream()`, `streams.write(...)` and a single pending `CloseFrame`. Why: the Connection must stay a thin sans-I/O surface.
+7. Change `_qlog` to take `(now, name, data)` and update the receive-path calls. Why: the qlog table fixes `t` to the `now` argument.
+8. Run:
+   ```
+   python scripts/agentkit.py run -- pytest tests/unit/test_connection_send.py -q
+   python scripts/agentkit.py run -- pytest tests/unit/test_connection_send.py
+   python scripts/agentkit.py run -- make types
+   python scripts/agentkit.py run -- make check
+   ```
+   Expect `9 passed`, `Success: no issues found in 22 source files`, then ruff/mypy/imports clean and `294 passed` with 6 failures in the two stale week-1 PING test files. Do NOT edit those files in this task; report them to the human.
+9. Fill sections 2-5, run `python scripts/agentkit.py done A-W2-03` and commit.
+
+---

@@ -1,12 +1,12 @@
-# Progress report (generated 2026-12-09 16:31:29 - do not edit by hand)
+# Progress report (generated 2026-12-09 16:42:54 - do not edit by hand)
 
-**Overall: 64 / 114 required tasks done (56 %)**
+**Overall: 65 / 114 required tasks done (57 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
 | A | 22 | 0 | 0 | 13 |
 | B | 13 | 0 | 0 | 4 |
-| C | 8 | 0 | 0 | 9 |
+| C | 9 | 0 | 0 | 8 |
 | D | 7 | 0 | 0 | 7 |
 | E | 14 | 0 | 0 | 17 |
 
@@ -19,11 +19,12 @@
 ## Next ready task per role
 - A: nothing ready
 - B: nothing ready
-- C: C-W4-01 - NewReno class
+- C: C-W4-02 - Connect NewReno to Recovery
 - D: D-W4-01 - R6 handshake loss
 - E: E-W4-01 - TCP baselines (single mux and parallel TLS)
 
 ## Recently finished
+- C-W4-01 - NewReno class (2026-12-09 16:42:54)
 - B-W4-99 - Streams verification note for gate G4 (2026-12-09 16:31:29)
 - B-W4-02 - Fairness test under loss (2026-12-09 16:15:10)
 - B-W4-01 - bytearray and memoryview instead of concatenation (2026-12-09 16:04:35)
@@ -38,4 +39,3 @@
 - C-W3-02 - PTO backoff cap and reset rules (2026-12-09 14:13:08)
 - C-W3-01 - bytes_in_flight accounting and invariants (2026-12-09 14:03:56)
 - B-W3-02 - Receive caps in the connection (2026-12-09 13:20:43)
-- B-W3-01 - Four concurrent streams and interleaving (2026-12-09 13:12:01)

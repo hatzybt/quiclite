@@ -2291,3 +2291,35 @@ _Finished: 2026-12-09 16:31:29_
    Expected: no output, exit code 0.
 
 ---
+
+## C-W4-01 - NewReno class
+_Finished: 2026-12-09 16:42:54_
+
+**Files**
+- `src/quiclite/core/recovery/newreno.py`: implemented `NewReno` with the three state fields, the two methods and the 1200/2400 constants.
+- `tests/unit/recovery/test_newreno.py`: new file with 10 tests covering every rule in spec section 7.
+
+**What to do**
+1. Read the NewReno rules:
+   ```
+   sed -n '71,75p' docs/spec/03-algorithms.md
+   ```
+   Expected: start 12000, slow start `cwnd += size`, CA `cwnd += 1200 * size // cwnd`, one cut per flight with floor 2400.
+2. Look at the implementation:
+   ```
+   sed -n '1,60p' src/quiclite/core/recovery/newreno.py
+   ```
+   Expected: `on_packets_acked` skips non-in-flight and old packets; `on_packets_lost` compares `largest_lost_sent` with `recovery_start_time`.
+3. Run the tests:
+   ```
+   python scripts/agentkit.py run -- pytest tests/unit/recovery/test_newreno.py -q
+   ```
+   Expected: `..........` and exit code 0 (10 passed).
+4. Run the type check and the whole project:
+   ```
+   python scripts/agentkit.py run -- make types
+   python scripts/agentkit.py run -- make check
+   ```
+   Expected: mypy success; ruff, mypy, imports and all tests pass; exit code 0.
+
+---

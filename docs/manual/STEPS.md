@@ -2231,3 +2231,33 @@ _Finished: 2026-12-09 16:04:35_
    Expected: ruff, mypy, imports and all tests pass; exit code 0.
 
 ---
+
+## B-W4-02 - Fairness test under loss
+_Finished: 2026-12-09 16:15:10_
+
+**Files**
+- `tests/unit/streams/test_manager_fairness.py`: new file with the fairness and next-call retransmission tests.
+
+**What to do**
+1. Look at the fairness rule in the catalog:
+   ```
+   sed -n '60p' docs/spec/04-test-catalog.md
+   ```
+   Expected: the H1 idea is that losing one stream's packet must not delay the others.
+2. Look at the test:
+   ```
+   sed -n '1,95p' tests/unit/streams/test_manager_fairness.py
+   ```
+   Expected: `_pop_all` performs one first pass; the seeded `random.Random(2024)` decides 10 % loss; clean streams must be finished before retransmissions are popped.
+3. Run the test:
+   ```
+   python scripts/agentkit.py run -- pytest tests/unit/streams/test_manager_fairness.py -q
+   ```
+   Expected: `..` and exit code 0 (2 passed).
+4. Run the whole project check:
+   ```
+   python scripts/agentkit.py run -- make check
+   ```
+   Expected: ruff, mypy, import check and all tests pass; exit code 0.
+
+---

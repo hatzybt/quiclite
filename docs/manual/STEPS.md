@@ -1916,3 +1916,34 @@ _Finished: 2026-12-09 14:03:56_
    Expected output: `2 passed in 0.72s`, then `All checks passed!`, `Success: no issues found in 22 source files`, `imports ok`, and `349 passed in 261.45s` (both exit code 0; the full suite includes the slow R3 simulator tests).
 
 ---
+
+## C-W3-02 - PTO backoff cap and reset rules
+_Finished: 2026-12-09 14:13:08_
+
+**Files**
+- `tests/unit/recovery/test_recovery_backoff.py`: new file with 3 tests for the PTO cap, doubling sequence and ACK reset.
+- `src/quiclite/core/recovery/loss.py`: no change; `next_timeout` and `on_ack_received` already implement the rules.
+
+**What to do**
+1. Open the spec section that defines the rule:
+   ```
+   sed -n '56,69p' docs/spec/03-algorithms.md
+   ```
+   Expected: step 6 says `last_ack_eliciting_time + pto_interval * 2**min(pto_count, MAX_PTO_BACKOFF_EXP)`.
+2. Look at the code that applies it:
+   ```
+   grep -n "MAX_PTO_BACKOFF_EXP\|pto_count = 0" src/quiclite/core/recovery/loss.py
+   ```
+   Expected: `next_timeout` uses `2.0 ** min(self.pto_count, MAX_PTO_BACKOFF_EXP)` and `on_ack_received` sets `self.pto_count = 0`.
+3. Run the new tests:
+   ```
+   python scripts/agentkit.py run -- pytest tests/unit/recovery/test_recovery_backoff.py -q
+   ```
+   Expected: `...` and exit code 0 (3 passed).
+4. Run the whole project check:
+   ```
+   python scripts/agentkit.py run -- make check
+   ```
+   Expected: lint, types and all tests pass, exit code 0. This proves the new file follows the project style (for example `zip(..., strict=True)`).
+
+---

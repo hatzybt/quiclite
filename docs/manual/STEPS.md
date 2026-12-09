@@ -1888,3 +1888,31 @@ _Finished: 2026-12-09 13:20:43_
    Expected output: `2 passed in 0.13s`, then `All checks passed!`, `Success: no issues found in 22 source files`, `imports ok`, and `347 passed in 218.68s` (both exit code 0; the full suite includes the slow R3 simulator tests).
 
 ---
+
+## C-W3-01 - bytes_in_flight accounting and invariants
+_Finished: 2026-12-09 14:03:56_
+
+**Files**
+- `tests/unit/recovery/test_recovery_accounting.py`: new, 2 tests. The Hypothesis test (200 examples, `derandomize=True`) mixes random sends, ACKs with random ranges and timeouts and checks `bytes_in_flight == sum(stored in-flight sizes)` and `>= 0` after every call; the deterministic test sends 12 packets and proves acked, lost and still-stored packet numbers never overlap and always partition all sent packets.
+- `src/quiclite/core/recovery/loss.py`: no change needed. The existing `on_packet_sent`, `on_ack_received` and `detect_lost` already keep `bytes_in_flight` equal to the stored in-flight packets.
+- `progress/journal/C-W3-01.md`, `progress/status.json` and the reviewer's `progress/reviews/C-W3-01-review.md`: process files written/updated by me, `agentkit.py` and the reviewer.
+
+**What to do**
+1. Read `docs/spec/03-algorithms.md` section 6. Why: it says only ack-eliciting packets are stored, `bytes_in_flight` grows by the packet size on send, and shrinks again when an ACK or loss detection removes the packet.
+2. Start the task and switch to the branch:
+   ```bash
+   python scripts/agentkit.py start C-W3-01
+   git switch -c c/C-W3-01
+   ```
+   Why: `agentkit.py` creates the journal and the branch isolates your edits.
+3. Create `tests/unit/recovery/test_recovery_accounting.py`. Add `_stored_bytes(recovery)` (sum `pkt.size` over `recovery._sent.values()` where `pkt.in_flight`) and `_assert_accounting(recovery)` (assert equality and `>= 0`). Why: that is the invariant the task asks for.
+4. Add the Hypothesis test. Build a strategy of 1 to 40 operations from `send` (random size 0..2000), `ack` (largest 0..80 plus up to four random `(start, end)` ranges) and `timeout`, decorate with `@settings(max_examples=200, deadline=None, derandomize=True)` and `@given(ops=...)`, then execute each operation with a running packet number and `now += 0.001`, calling `_assert_accounting` after every call. Why: it covers random orders without hand-picking cases.
+5. Add the whole-run test: send pns 0..11, ACK the ranges `((1, 3),)`, `((7, 7),)` and `((11, 11),)`, then fire ten timeouts. Track `acked` and `lost` sets and assert after every step that they are disjoint from each other and from the still-stored set, and that the union is all 12 pns. Why: it proves each packet has exactly one outcome.
+6. Run the `Done when:` commands:
+   ```bash
+   python scripts/agentkit.py run -- pytest tests/unit/recovery/test_recovery_accounting.py
+   python scripts/agentkit.py run -- make check
+   ```
+   Expected output: `2 passed in 0.72s`, then `All checks passed!`, `Success: no issues found in 22 source files`, `imports ok`, and `349 passed in 261.45s` (both exit code 0; the full suite includes the slow R3 simulator tests).
+
+---

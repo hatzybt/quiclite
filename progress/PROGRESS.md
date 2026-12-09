@@ -1,12 +1,12 @@
-# Progress report (generated 2026-12-09 13:20:43 - do not edit by hand)
+# Progress report (generated 2026-12-09 14:03:56 - do not edit by hand)
 
-**Overall: 51 / 114 required tasks done (44 %)**
+**Overall: 52 / 114 required tasks done (45 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
 | A | 21 | 0 | 0 | 14 |
 | B | 10 | 0 | 0 | 7 |
-| C | 6 | 0 | 0 | 11 |
+| C | 7 | 0 | 0 | 10 |
 | D | 4 | 0 | 0 | 10 |
 | E | 10 | 0 | 0 | 21 |
 
@@ -19,11 +19,12 @@
 ## Next ready task per role
 - A: nothing ready
 - B: nothing ready
-- C: C-W3-01 - bytes_in_flight accounting and invariants
+- C: C-W3-02 - PTO backoff cap and reset rules
 - D: D-W3-01 - Clock and endpoint core
 - E: E-W3-01 - Seeded lossy UDP proxy
 
 ## Recently finished
+- C-W3-01 - bytes_in_flight accounting and invariants (2026-12-09 14:03:56)
 - B-W3-02 - Receive caps in the connection (2026-12-09 13:20:43)
 - B-W3-01 - Four concurrent streams and interleaving (2026-12-09 13:12:01)
 - A-W3-02 - CONNECTION_CLOSE and idle timeout on real data (2026-12-09 11:33:23)
@@ -38,4 +39,3 @@
 - E-W2-01 - Reorder, duplication, jitter (2026-11-30 12:28:10)
 - D-W2-02 - Handshake server side and idempotence (2026-11-27 11:53:21)
 - D-W2-01 - Handshake client side and message parsing (2026-11-27 10:54:07)
-- C-W2-03 - PTO: on_timeout and next_timeout (2026-11-27 10:48:48)

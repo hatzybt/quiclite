@@ -2042,3 +2042,35 @@ _Finished: 2026-12-09 14:59:14_
    Expected: ruff, mypy, import check and all tests pass; exit code 0.
 
 ---
+
+## E-W3-01 - Seeded lossy UDP proxy
+_Finished: 2026-12-09 15:09:04_
+
+**Files**
+- `tools/lossy_proxy.py`: implemented `LossyProxy` and its asyncio datagram protocol.
+- `tests/e2e/test_lossy_proxy.py`: new file with 4 real-UDP tests.
+
+**What to do**
+1. Read the task and the test layer:
+   ```
+   sed -n '107,116p' docs/agent/tasks/E-sim-bench.md
+   sed -n '9,16p' docs/spec/04-test-catalog.md
+   ```
+   Expected: the proxy must forward one client to one upstream server and use a seeded RNG for loss.
+2. Look at the implementation:
+   ```
+   sed -n '1,90p' tools/lossy_proxy.py
+   ```
+   Expected: `start()` binds `(HOST, 0)`, `handle_datagram()` learns `client_addr`, applies `filter`, draws `rng.random() < loss`, appends to `capture`, then sends.
+3. Run the new tests:
+   ```
+   python scripts/agentkit.py run -- pytest tests/e2e/test_lossy_proxy.py -q
+   ```
+   Expected: `....` and exit code 0 (4 passed).
+4. Run the whole project check:
+   ```
+   python scripts/agentkit.py run -- make check
+   ```
+   Expected: ruff, mypy, import check and all tests pass; exit code 0.
+
+---

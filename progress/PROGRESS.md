@@ -1,6 +1,6 @@
-# Progress report (generated 2026-12-09 14:59:14 - do not edit by hand)
+# Progress report (generated 2026-12-09 15:09:04 - do not edit by hand)
 
-**Overall: 56 / 114 required tasks done (49 %)**
+**Overall: 57 / 114 required tasks done (50 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
@@ -8,7 +8,7 @@
 | B | 10 | 0 | 0 | 7 |
 | C | 8 | 0 | 0 | 9 |
 | D | 7 | 0 | 0 | 7 |
-| E | 10 | 0 | 0 | 21 |
+| E | 11 | 0 | 0 | 20 |
 
 ## In progress
 - none
@@ -21,9 +21,10 @@
 - B: nothing ready
 - C: nothing ready
 - D: nothing ready
-- E: E-W3-01 - Seeded lossy UDP proxy
+- E: E-W3-02 - Loopback end-to-end harness and G3 test
 
 ## Recently finished
+- E-W3-01 - Seeded lossy UDP proxy (2026-12-09 15:09:04)
 - D-W3-03 - Public async API (2026-12-09 14:59:14)
 - D-W3-02 - Connection id demux on the server (2026-12-09 14:46:09)
 - D-W3-01 - Clock and endpoint core (2026-12-09 14:30:28)
@@ -38,4 +39,3 @@
 - A-W2-05 - Timers: next_timeout and handle_timeout (2026-12-09 10:43:41)
 - A-W2-04 - Wire handshake, streams and recovery together (2026-12-01 11:24:16)
 - A-W2-03 - Connection send path (plaintext) and qlog (2026-12-01 10:11:23)
-- A-W2-02 - Connection receive path (plaintext) (2026-11-30 12:39:33)

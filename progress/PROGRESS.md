@@ -1,11 +1,11 @@
-# Progress report (generated 2026-12-09 11:33:23 - do not edit by hand)
+# Progress report (generated 2026-12-09 13:12:01 - do not edit by hand)
 
-**Overall: 49 / 114 required tasks done (42 %)**
+**Overall: 50 / 114 required tasks done (43 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
 | A | 21 | 0 | 0 | 14 |
-| B | 8 | 0 | 0 | 9 |
+| B | 9 | 0 | 0 | 8 |
 | C | 6 | 0 | 0 | 11 |
 | D | 4 | 0 | 0 | 10 |
 | E | 10 | 0 | 0 | 21 |
@@ -18,12 +18,13 @@
 
 ## Next ready task per role
 - A: nothing ready
-- B: B-W3-01 - Four concurrent streams and interleaving
+- B: B-W3-02 - Receive caps in the connection
 - C: C-W3-01 - bytes_in_flight accounting and invariants
 - D: D-W3-01 - Clock and endpoint core
 - E: E-W3-01 - Seeded lossy UDP proxy
 
 ## Recently finished
+- B-W3-01 - Four concurrent streams and interleaving (2026-12-09 13:12:01)
 - A-W3-02 - CONNECTION_CLOSE and idle timeout on real data (2026-12-09 11:33:23)
 - A-W3-01 - Seal and open packets (2026-12-09 11:26:30)
 - A-W2-99 - Gate G2 (2026-12-09 11:15:24)
@@ -38,4 +39,3 @@
 - D-W2-01 - Handshake client side and message parsing (2026-11-27 10:54:07)
 - C-W2-03 - PTO: on_timeout and next_timeout (2026-11-27 10:48:48)
 - C-W2-02 - Packet and time threshold loss detection (2026-11-27 10:32:30)
-- B-W2-99 - Pair test of manager send and receive (2026-11-27 10:26:01)

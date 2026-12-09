@@ -1833,3 +1833,30 @@ _Finished: 2026-12-09 11:33:23_
    Expected output: `4 passed in 0.14s`, then `All checks passed!`, `Success: no issues found in 22 source files`, `imports ok`, and `343 passed in 200.02s` (both exit code 0; the full suite is slow because of the R3 simulator tests).
 
 ---
+
+## B-W3-01 - Four concurrent streams and interleaving
+_Finished: 2026-12-09 13:12:01_
+
+**Files**
+- `tests/unit/streams/test_manager_interleave.py`: new, 2 tests: four 200 KB streams keep all four ids inside every window of eight consecutive frames from repeated `pop_frames(1100)` calls, and a 1-byte stream 0 is scheduled in the first call even next to 1 MB on stream 4.
+- `progress/journal/B-W3-01.md` and `progress/status.json`: filled/updated by me and by `agentkit.py`.
+- `src/quiclite/core/streams/manager.py`: no change needed; the existing round-robin already satisfies both tests.
+
+**What to do**
+1. Read `docs/spec/03-algorithms.md` section 5, especially the last bullet on `pop_frames`. Why: it requires lost ranges first, then one chunk per stream per round-robin turn, remembering the pointer between calls, with total encoded size never exceeding `max_bytes`.
+2. Start the task and switch to the branch:
+   ```bash
+   python scripts/agentkit.py start B-W3-01
+   git switch -c b/B-W3-01
+   ```
+   Why: `agentkit.py` creates the journal and the branch isolates your edits.
+3. Create `tests/unit/streams/test_manager_interleave.py`. Test 1: build `StreamManager(is_client=True, config=Config())`, write `b"x" * 200_000` on streams `0, 4, 8, 12`, keep calling `pop_frames(1100)` and appending each frame's `stream_id` until you have 40; then assert every slice `order[start:start+8]` contains all four ids. Why: this catches a manager that sends one whole stream before touching the next.
+4. Test 2: write `b"a"` on stream 0 and `b"b" * 1_000_000` on stream 4, call `pop_frames(1100)` once, and assert a stream-0 frame with data `b"a"` is in that first result. Why: a round-robin that starts from the huge stream or drains it first would starve the tiny one.
+5. Run the `Done when:` commands:
+   ```bash
+   python scripts/agentkit.py run -- pytest tests/unit/streams/test_manager_interleave.py
+   python scripts/agentkit.py run -- make check
+   ```
+   Expected output: `2 passed in 0.14s`, then `All checks passed!`, `Success: no issues found in 22 source files`, `imports ok`, and `345 passed in 229.55s` (both exit code 0; the full suite includes the slow R3 simulator tests).
+
+---

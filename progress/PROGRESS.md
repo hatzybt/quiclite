@@ -1,6 +1,6 @@
-# Progress report (generated 2026-12-09 10:43:41 - do not edit by hand)
+# Progress report (generated 2026-12-09 11:01:40 - do not edit by hand)
 
-**Overall: 45 / 114 required tasks done (39 %)**
+**Overall: 46 / 114 required tasks done (40 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
@@ -8,7 +8,7 @@
 | B | 8 | 0 | 0 | 9 |
 | C | 6 | 0 | 0 | 11 |
 | D | 4 | 0 | 0 | 10 |
-| E | 9 | 0 | 0 | 22 |
+| E | 10 | 0 | 0 | 21 |
 
 ## In progress
 - none
@@ -17,13 +17,14 @@
 - none
 
 ## Next ready task per role
-- A: nothing ready
+- A: A-W2-99 - Gate G2
 - B: nothing ready
 - C: nothing ready
 - D: nothing ready
-- E: E-W2-03 - R3 harness and the G2 test
+- E: nothing ready
 
 ## Recently finished
+- E-W2-03 - R3 harness and the G2 test (2026-12-09 11:01:40)
 - A-W2-05 - Timers: next_timeout and handle_timeout (2026-12-09 10:43:41)
 - A-W2-04 - Wire handshake, streams and recovery together (2026-12-01 11:24:16)
 - A-W2-03 - Connection send path (plaintext) and qlog (2026-12-01 10:11:23)
@@ -38,4 +39,3 @@
 - B-W2-04 - Acked and lost routing, FIN retransmit (2026-11-27 09:54:18)
 - B-W2-03 - Receive side: on_stream_frame and read_ready (2026-11-27 09:49:45)
 - B-W2-02 - pop_frames: retransmits first, then round-robin (2026-11-27 09:40:10)
-- A-W2-01 - AckTracker (2026-11-27 09:23:28)

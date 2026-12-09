@@ -1718,3 +1718,34 @@ _Finished: 2026-12-09 10:43:41_
    Expected output: `3 passed in 0.17s` for the timer tests, and `All checks passed!`, `Success: no issues found in 22 source files`, `imports ok`, and `305 passed in 50.07s` (both exit code 0).
 
 ---
+
+## E-W2-03 - R3 harness and the G2 test
+_Finished: 2026-12-09 11:01:40_
+
+**Files**
+- `tools/sim/scenario.py`: new. `TransferResult(ok, elapsed_virtual, received, qlog)` and `run_transfer(...)` build a client and server `Connection`, connect them with two seeded `SimLink`s and a `Scheduler`, write seeded random bytes with FIN on each client stream, collect `StreamData` from the server, and stop at `max_time`. A small `_TimerNudge` wrapper paces one datagram per simulator step and fires deadlines 1 ns late (see Problems), and the runner watchdog is raised/restored around the run.
+- `tests/sim/test_g2_plain_transfer.py`: new. Gate G2: one 1 MB stream, plaintext (`encrypt=False`), 5 % loss, seeds 0/1/2, byte-exact against regenerated seeded payloads.
+- `tests/sim/test_r3_bulk.py`: new. R3: four 1 MB streams at loss 0/1/5/10/20 %, reorder 5 %, dup 2 %; number of seeds from `R3_SEEDS` (default 5), byte-exact and elapsed <= 60 virtual seconds.
+- `progress/journal/E-W2-03.md` and `progress/status.json`: filled/updated by me and by `agentkit.py`.
+
+**What to do**
+1. Read `docs/spec/04-test-catalog.md` row R3 and `docs/spec/05-gates.md` row G2. Why: they fix the payload size, loss levels, reorder/dup rates and the "byte-exact, no deadlock, 60 virtual seconds" pass condition.
+2. Start the task and switch to the branch:
+   ```bash
+   python scripts/agentkit.py start E-W2-03
+   git switch -c e/E-W2-03
+   ```
+   Why: `agentkit.py` creates the journal and the branch isolates your edits.
+3. Create `tools/sim/scenario.py`. Build the payload first with `random.Random(seed).randbytes(nbytes)` once per stream (all other random sources use seeds derived from `seed`), so the run is fully determined. Create the two `Connection`s with `Config(encrypt=encrypt)` and `qlog.append`, two `SimLink`s with the given loss/reorder/dup/delay, one `Scheduler`, and a `Simulation`.
+4. Open `streams` client streams, write each payload with `fin=True`, then run `sim.run_until(done, max_time)`. In `done`, append `StreamData.data` per stream and remember `fin`, then require every expected stream to be finished. After the run compare each received buffer with its payload for `ok`.
+5. Add the small `_TimerNudge` wrapper (see Problems) and the watchdog save/restore. Why: week-2 connections have no congestion control and the recovery timer can fire at a float that is one ulp too early; the wrapper keeps the simulation progressing and the tests honest.
+6. Add `tests/sim/test_g2_plain_transfer.py`: three seeds, one 1 MB stream, `encrypt=False`, `loss=0.05`, assert `ok`, `elapsed_virtual <= 60`, and `received[0] == random.Random(seed).randbytes(1_000_000)`.
+7. Add `tests/sim/test_r3_bulk.py`: `SEEDS = int(os.environ.get("R3_SEEDS", "5"))`, parametrize over the five loss levels and `range(SEEDS)`, call `run_transfer` with 4 streams, 1 MB, reorder 0.05, dup 0.02 and the default encryption, then compare every stream id `0, 4, 8, 12` with its seeded payload.
+8. Run the `Done when:` commands:
+   ```bash
+   python scripts/agentkit.py run -- pytest tests/sim/test_g2_plain_transfer.py tests/sim/test_r3_bulk.py
+   python scripts/agentkit.py run -- make check
+   ```
+   Expected output: `28 passed in 140.25s` (time varies; the 25 R3 runs dominate), then `All checks passed!`, `Success: no issues found in 22 source files`, `imports ok`, and `333 passed in 200.74s` (both exit code 0). Use `R3_SEEDS=1` while iterating to keep it fast; set `R3_SEEDS=200` for the full catalog matrix.
+
+---

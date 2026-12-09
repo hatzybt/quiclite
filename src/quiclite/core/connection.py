@@ -90,10 +90,35 @@ class Connection:
         # spec 03 section 8: activity is a valid packet received or an ack-eliciting
         # packet sent; construction itself counts as the first activity.
         self._last_activity = now
+        self._last_metrics: tuple[int, float, float, int] | None = None
 
     def _qlog(self, now: float, name: str, data: dict[str, Any]) -> None:
         if self.qlog is not None:
             self.qlog({"t": now, "name": name, "data": data})
+
+    def _emit_metrics(self, now: float) -> None:
+        """qlog ``metrics`` only when one of the four values actually changed."""
+        recovery = self.recovery
+        current = (
+            recovery.cwnd,
+            recovery.ssthresh,
+            recovery.smoothed_rtt,
+            recovery.bytes_in_flight,
+        )
+        if current == self._last_metrics:
+            return
+        self._last_metrics = current
+        cwnd, ssthresh, smoothed_rtt, bytes_in_flight = current
+        self._qlog(
+            now,
+            "metrics",
+            {
+                "cwnd": cwnd,
+                "ssthresh": ssthresh,
+                "smoothed_rtt": smoothed_rtt,
+                "bytes_in_flight": bytes_in_flight,
+            },
+        )
 
     def _emit_close(self, error_code: int, reason: str, now: float) -> None:
         """Mark the connection closed and queue exactly one Closed event."""
@@ -156,6 +181,7 @@ class Connection:
             self.recovery.on_packet_sent(pn, now, len(datagram), True, frames)
             self._last_activity = now
         self.stats["packets_sent"] += 1
+        self._emit_metrics(now)
         self._qlog(
             now,
             "packet_sent",
@@ -178,6 +204,7 @@ class Connection:
             for packet in result.acked:
                 self.streams.on_frames_acked(packet.frames)
             self._route_lost(result.lost)
+            self._emit_metrics(now)
         elif isinstance(frame, CryptoFrame):
             self.crypto_queue.extend(self.handshake.on_crypto(frame))
         elif isinstance(frame, PingFrame):
@@ -375,6 +402,7 @@ class Connection:
             self._emit_close(ERR_IDLE_TIMEOUT, "idle timeout", now)
             return
         self._route_lost(self.recovery.on_timeout(now))
+        self._emit_metrics(now)
 
     def next_event(self) -> Event | None:
         """Return the oldest queued event, or None when the queue is empty."""

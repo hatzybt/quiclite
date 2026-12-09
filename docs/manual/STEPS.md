@@ -2357,3 +2357,35 @@ _Finished: 2026-12-09 17:05:46_
    Expected: ruff, mypy, imports and `390 passed`, exit code 0.
 
 ---
+
+## A-W4-01 - Gate sending on the congestion window
+_Finished: 2026-12-09 17:09:16_
+
+**Files**
+- `src/quiclite/core/connection.py`: added `_emit_metrics()` with change detection and call it after sends, after ACK processing and after `handle_timeout`.
+- `tests/unit/test_connection_cwnd.py`: new file with 4 tests (initial 10-packet window, ACKs release more, probe bypass, metrics shape).
+
+**What to do**
+1. Read the sending and NewReno rules:
+   ```
+   sed -n '26,34p' docs/spec/03-algorithms.md
+   sed -n '71,75p' docs/spec/03-algorithms.md
+   ```
+   Expected: step 3d gates data on `can_send`, section 7 defines the window.
+2. Look at the metrics helper:
+   ```
+   grep -n "_emit_metrics\|can_send" src/quiclite/core/connection.py
+   ```
+   Expected: calls in `_emit_packet`, after `on_ack_received`, and after `handle_timeout`.
+3. Run the tests:
+   ```
+   python scripts/agentkit.py run -- pytest tests/unit/test_connection_cwnd.py -q
+   ```
+   Expected: `....` and exit code 0 (4 passed).
+4. Run the whole project:
+   ```
+   python scripts/agentkit.py run -- make check
+   ```
+   Expected: ruff, mypy, imports and `394 passed`, exit code 0.
+
+---

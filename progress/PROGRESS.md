@@ -1,11 +1,11 @@
-# Progress report (generated 2026-12-09 15:54:37 - do not edit by hand)
+# Progress report (generated 2026-12-09 16:04:35 - do not edit by hand)
 
-**Overall: 61 / 114 required tasks done (53 %)**
+**Overall: 62 / 114 required tasks done (54 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
 | A | 22 | 0 | 0 | 13 |
-| B | 10 | 0 | 0 | 7 |
+| B | 11 | 0 | 0 | 6 |
 | C | 8 | 0 | 0 | 9 |
 | D | 7 | 0 | 0 | 7 |
 | E | 14 | 0 | 0 | 17 |
@@ -18,12 +18,13 @@
 
 ## Next ready task per role
 - A: nothing ready
-- B: B-W4-01 - bytearray and memoryview instead of concatenation
+- B: B-W4-02 - Fairness test under loss
 - C: C-W4-01 - NewReno class
 - D: D-W4-01 - R6 handshake loss
 - E: E-W4-01 - TCP baselines (single mux and parallel TLS)
 
 ## Recently finished
+- B-W4-01 - bytearray and memoryview instead of concatenation (2026-12-09 16:04:35)
 - E-W3-99 - Verification note for gate G3 (2026-12-09 15:54:37)
 - A-W3-99 - Gate G3 (2026-12-09 15:45:50)
 - E-W3-03 - Encryption integrity tests E1 to E4 (2026-12-09 15:29:55)
@@ -38,4 +39,3 @@
 - B-W3-01 - Four concurrent streams and interleaving (2026-12-09 13:12:01)
 - A-W3-02 - CONNECTION_CLOSE and idle timeout on real data (2026-12-09 11:33:23)
 - A-W3-01 - Seal and open packets (2026-12-09 11:26:30)
-- A-W2-99 - Gate G2 (2026-12-09 11:15:24)

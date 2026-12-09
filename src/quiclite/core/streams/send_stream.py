@@ -76,7 +76,9 @@ class SendStream:
         if self._pending:
             start, end = self._pending[0]
             chunk_end = min(end, start + max_len)
-            data = bytes(self._data[start:chunk_end])
+            # A memoryview slice avoids the temporary bytearray that a plain
+            # slice would create before the bytes copy.
+            data = memoryview(self._data)[start:chunk_end].tobytes()
             if chunk_end == end:
                 self._pending.pop(0)
             else:

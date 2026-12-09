@@ -61,6 +61,11 @@ class RecvStream:
     def _store(self, start: int, data: bytes) -> None:
         """Store [start, start + len(data)), checking overlaps and merging touching segments."""
         end = start + len(data)
+        if not self._segments:
+            # Fast path for in-order traffic: nothing to compare or merge, so keep
+            # the frame bytes directly instead of rebuilding a bytearray.
+            self._segments.append((start, bytes(data)))
+            return
         for seg_start, seg_data in self._segments:
             seg_end = seg_start + len(seg_data)
             overlap_start = max(seg_start, start)

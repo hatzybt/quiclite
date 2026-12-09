@@ -2193,3 +2193,41 @@ _Finished: 2026-12-09 15:54:37_
 4. Compare the real output with `progress/gates/G3-e2e.md`.
 
 ---
+
+## B-W4-01 - bytearray and memoryview instead of concatenation
+_Finished: 2026-12-09 16:04:35_
+
+**Files**
+- `tests/unit/streams/bench_streams.py`: new benchmark (20 MB, 1100-byte pops) that prints the seconds and asserts the data is byte-exact.
+- `src/quiclite/core/streams/send_stream.py`: `pop()`
+  uses a `memoryview` slice instead of a bytearray slice plus `bytes()`.
+- `src/quiclite/core/streams/recv_stream.py`: `_store()` has an in-order fast path that appends the frame bytes without rebuilding a `bytearray`.
+
+**What to do**
+1. Run the benchmark on the current code and write the number down:
+   ```
+   python scripts/agentkit.py run -- python tests/unit/streams/bench_streams.py
+   ```
+   Expected: a line like `seconds: 0.100847`, exit code 0. This is BEFORE.
+2. Look at the two hot paths:
+   ```
+   grep -n "memoryview\|Fast path" src/quiclite/core/streams/send_stream.py src/quiclite/core/streams/recv_stream.py
+   ```
+   Expected: `memoryview(self._data)` in `SendStream.pop`, and the `if not self._segments` fast path in `RecvStream._store`.
+3. Run the stream tests:
+   ```
+   python scripts/agentkit.py run -- pytest tests/unit/streams
+   ```
+   Expected: `51 passed`, exit code 0.
+4. Run the benchmark again:
+   ```
+   python scripts/agentkit.py run -- python tests/unit/streams/bench_streams.py
+   ```
+   Expected: a smaller number (AFTER), for example `seconds: 0.045824`, exit code 0.
+5. Run the whole project:
+   ```
+   python scripts/agentkit.py run -- make check
+   ```
+   Expected: ruff, mypy, imports and all tests pass; exit code 0.
+
+---

@@ -2389,3 +2389,32 @@ _Finished: 2026-12-09 17:09:16_
    Expected: ruff, mypy, imports and `394 passed`, exit code 0.
 
 ---
+
+## A-W4-02 - Fix integration bugs found by G3 and week 4
+_Finished: 2026-12-09 17:13:07_
+
+**Files**
+- No source or test files changed. The only change is this journal (and the progress status written by the helper).
+- I checked G3.md, BLOCKERS.md and `progress/triage/` (which does not exist).
+
+**What to do**
+1. Read the inputs the task points at:
+   ```
+   cat progress/gates/G3.md
+   cat progress/BLOCKERS.md
+   ls progress/triage
+   ```
+   Expected: G3 all PASS, no open week-4 Connection blocker, and no triage directory.
+2. Run all simulator and end-to-end tests:
+   ```
+   python scripts/agentkit.py run -- pytest tests/sim tests/e2e
+   ```
+   Expected: `70 passed`, exit code 0.
+3. Run the task's Done-when suites:
+   ```
+   python scripts/agentkit.py run -- pytest tests/unit tests/sim
+   python scripts/agentkit.py run -- make check
+   ```
+   Expected: `384 passed` and `394 passed`, both exit code 0.
+
+---

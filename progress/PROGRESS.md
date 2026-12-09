@@ -1,10 +1,10 @@
-# Progress report (generated 2026-12-09 17:09:16 - do not edit by hand)
+# Progress report (generated 2026-12-09 17:13:07 - do not edit by hand)
 
-**Overall: 67 / 114 required tasks done (58 %)**
+**Overall: 68 / 114 required tasks done (59 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
-| A | 23 | 0 | 0 | 12 |
+| A | 24 | 0 | 0 | 11 |
 | B | 13 | 0 | 0 | 4 |
 | C | 10 | 0 | 0 | 7 |
 | D | 7 | 0 | 0 | 7 |
@@ -17,13 +17,14 @@
 - none
 
 ## Next ready task per role
-- A: A-W4-02 - Fix integration bugs found by G3 and week 4
+- A: nothing ready
 - B: nothing ready
 - C: C-W4-03 - Tests C1 and C2
 - D: D-W4-01 - R6 handshake loss
 - E: E-W4-01 - TCP baselines (single mux and parallel TLS)
 
 ## Recently finished
+- A-W4-02 - Fix integration bugs found by G3 and week 4 (2026-12-09 17:13:07)
 - A-W4-01 - Gate sending on the congestion window (2026-12-09 17:09:16)
 - C-W4-02 - Connect NewReno to Recovery (2026-12-09 17:05:46)
 - C-W4-01 - NewReno class (2026-12-09 16:42:54)
@@ -38,4 +39,3 @@
 - D-W3-03 - Public async API (2026-12-09 14:59:14)
 - D-W3-02 - Connection id demux on the server (2026-12-09 14:46:09)
 - D-W3-01 - Clock and endpoint core (2026-12-09 14:30:28)
-- C-W3-02 - PTO backoff cap and reset rules (2026-12-09 14:13:08)

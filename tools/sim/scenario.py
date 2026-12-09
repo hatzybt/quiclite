@@ -78,19 +78,21 @@ def run_transfer(
     delay: float = DEFAULT_DELAY,
     encrypt: bool = True,
     max_time: float = DEFAULT_MAX_TIME,
+    idle_timeout: float = 30.0,
 ) -> TransferResult:
     """Run one deterministic bulk transfer and return what the server received.
 
     Every random source is derived from ``seed``: the payload itself and the two
     links, so the same arguments always produce the same run (and the same qlog).
     ``ok`` is True only when every expected stream arrived byte-exact with its FIN
-    before ``max_time`` virtual seconds.
+    before ``max_time`` virtual seconds. ``idle_timeout`` is only raised by lossy
+    tests where the PTO backoff cap (64 s) is larger than the default 30 s.
     """
     data_rng = random.Random(seed)
     payloads = [data_rng.randbytes(nbytes) for _ in range(streams)]
 
     qlog: list[dict[str, Any]] = []
-    config = Config(encrypt=encrypt)
+    config = Config(encrypt=encrypt, idle_timeout=idle_timeout)
     client = _TimerNudge(
         Connection(
             is_client=True,

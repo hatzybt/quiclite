@@ -1,12 +1,12 @@
-# Progress report (generated 2026-12-09 16:53:53 - do not edit by hand)
+# Progress report (generated 2026-12-09 17:05:46 - do not edit by hand)
 
-**Overall: 65 / 114 required tasks done (57 %)**
+**Overall: 66 / 114 required tasks done (57 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
 | A | 22 | 0 | 0 | 13 |
 | B | 13 | 0 | 0 | 4 |
-| C | 9 | 0 | 1 | 7 |
+| C | 10 | 0 | 0 | 7 |
 | D | 7 | 0 | 0 | 7 |
 | E | 14 | 0 | 0 | 17 |
 
@@ -14,16 +14,17 @@
 - none
 
 ## Blocked
-- C-W4-02 - Connect NewReno to Recovery
+- none
 
 ## Next ready task per role
-- A: nothing ready
+- A: A-W4-01 - Gate sending on the congestion window
 - B: nothing ready
-- C: nothing ready
+- C: C-W4-03 - Tests C1 and C2
 - D: D-W4-01 - R6 handshake loss
 - E: E-W4-01 - TCP baselines (single mux and parallel TLS)
 
 ## Recently finished
+- C-W4-02 - Connect NewReno to Recovery (2026-12-09 17:05:46)
 - C-W4-01 - NewReno class (2026-12-09 16:42:54)
 - B-W4-99 - Streams verification note for gate G4 (2026-12-09 16:31:29)
 - B-W4-02 - Fairness test under loss (2026-12-09 16:15:10)
@@ -38,4 +39,3 @@
 - D-W3-01 - Clock and endpoint core (2026-12-09 14:30:28)
 - C-W3-02 - PTO backoff cap and reset rules (2026-12-09 14:13:08)
 - C-W3-01 - bytes_in_flight accounting and invariants (2026-12-09 14:03:56)
-- B-W3-02 - Receive caps in the connection (2026-12-09 13:20:43)

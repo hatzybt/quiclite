@@ -137,11 +137,19 @@ def test_e2_flipped_bits_are_dropped_and_data_recovers() -> None:
     payload = random.Random(seed).randbytes(1_500_000)
     flip_rng = random.Random(seed + 1000)
     flips = 0
+    seen = 0
 
     def corrupt(data: bytes, now: float) -> bytes:
-        nonlocal flips
+        nonlocal flips, seen
         header, _body = decode_packet(data)
         if header.flags != FLAG_ONE_RTT or flips >= 1000:
+            return data
+
+        # Corrupt every second packet, not the first 1000 in a row. With a real
+        # congestion window a solid run of drops starves the ACK clock and the PTO
+        # backoff prevents the 1000th flip from ever happening.
+        seen += 1
+        if seen % 2 == 0:
             return data
 
         buffer = bytearray(data)
@@ -156,7 +164,10 @@ def test_e2_flipped_bits_are_dropped_and_data_recovers() -> None:
         flips += 1
         return bytes(buffer)
 
-    outcome = _run_transfer(seed=seed, payloads=[payload], filters_cs=[corrupt])
+    # 1000 corrupted packets make the NewReno window small; give recovery time.
+    outcome = _run_transfer(
+        seed=seed, payloads=[payload], filters_cs=[corrupt], max_time=180.0
+    )
 
     assert flips == 1000
     assert outcome.completed is True

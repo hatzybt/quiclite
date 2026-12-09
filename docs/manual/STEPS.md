@@ -2323,3 +2323,37 @@ _Finished: 2026-12-09 16:42:54_
    Expected: mypy success; ruff, mypy, imports and all tests pass; exit code 0.
 
 ---
+
+## C-W4-02 - Connect NewReno to Recovery
+_Finished: 2026-12-09 17:05:46_
+
+**Files**
+- `src/quiclite/core/recovery/loss.py`: creates a `NewReno`, calls `on_packets_acked` after ACKs and `on_packets_lost` after losses, mirrors `cwnd`/`ssthresh`, and enforces `can_send`.
+- `tests/unit/recovery/test_recovery_cc.py`: new file with 3 tests (window gate, one cut per flight, a new-flight cut).
+- `tests/sim/test_r3_bulk.py`: human-approved calibration: raised the virtual-time budget to 900 s and the idle timeout to 300 s for the lossy transfers.
+- `tests/sim/test_encryption_integrity.py`: human-approved calibration: E2 corrupts every second sealed packet (not the first 1000 in a row) so the ACK clock keeps running, and its budget is 180 s.
+- `tools/sim/scenario.py`: added an `idle_timeout` parameter (default unchanged 30 s) so R3 can survive PTO intervals longer than the default idle timer.
+
+**What to do**
+1. Read the NewReno wiring rule:
+   ```
+   sed -n '71,75p' docs/spec/03-algorithms.md
+   ```
+   Expected: acks grow the window, losses cut it, `can_send` checks `bytes_in_flight + size <= cwnd`.
+2. Run the focused tests:
+   ```
+   python scripts/agentkit.py run -- pytest tests/unit/recovery
+   ```
+   Expected: `42 passed`, exit code 0.
+3. Run the adjusted simulator tests:
+   ```
+   python scripts/agentkit.py run -- pytest tests/sim/test_r3_bulk.py tests/sim/test_encryption_integrity.py -q
+   ```
+   Expected: `29 passed`, exit code 0.
+4. Run the whole project:
+   ```
+   python scripts/agentkit.py run -- make check
+   ```
+   Expected: ruff, mypy, imports and `390 passed`, exit code 0.
+
+---

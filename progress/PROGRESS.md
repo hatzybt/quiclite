@@ -1,10 +1,10 @@
-# Progress report (generated 2026-12-09 15:29:55 - do not edit by hand)
+# Progress report (generated 2026-12-09 15:45:50 - do not edit by hand)
 
-**Overall: 59 / 114 required tasks done (51 %)**
+**Overall: 60 / 114 required tasks done (52 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
-| A | 21 | 0 | 0 | 14 |
+| A | 22 | 0 | 0 | 13 |
 | B | 10 | 0 | 0 | 7 |
 | C | 8 | 0 | 0 | 9 |
 | D | 7 | 0 | 0 | 7 |
@@ -17,13 +17,14 @@
 - none
 
 ## Next ready task per role
-- A: A-W3-99 - Gate G3
-- B: nothing ready
-- C: nothing ready
-- D: nothing ready
+- A: nothing ready
+- B: B-W4-01 - bytearray and memoryview instead of concatenation
+- C: C-W4-01 - NewReno class
+- D: D-W4-01 - R6 handshake loss
 - E: E-W3-99 - Verification note for gate G3
 
 ## Recently finished
+- A-W3-99 - Gate G3 (2026-12-09 15:45:50)
 - E-W3-03 - Encryption integrity tests E1 to E4 (2026-12-09 15:29:55)
 - E-W3-02 - Loopback end-to-end harness and G3 test (2026-12-09 15:18:54)
 - E-W3-01 - Seeded lossy UDP proxy (2026-12-09 15:09:04)
@@ -38,4 +39,3 @@
 - A-W3-01 - Seal and open packets (2026-12-09 11:26:30)
 - A-W2-99 - Gate G2 (2026-12-09 11:15:24)
 - E-W2-03 - R3 harness and the G2 test (2026-12-09 11:01:40)
-- A-W2-05 - Timers: next_timeout and handle_timeout (2026-12-09 10:43:41)

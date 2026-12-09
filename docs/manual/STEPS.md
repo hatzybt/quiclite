@@ -2135,3 +2135,34 @@ _Finished: 2026-12-09 15:29:55_
    Expected: ruff, mypy, import check and all tests pass; exit code 0.
 
 ---
+
+## A-W3-99 - Gate G3
+_Finished: 2026-12-09 15:45:50_
+
+**Files**
+- `progress/gates/G3.md`: new gate evidence table with the command, exit code and PASS/FAIL for all three criteria.
+
+**What to do**
+1. Read the gate row:
+   ```
+   sed -n '10p' docs/spec/05-gates.md
+   ```
+   Expected: G3 needs the real-UDP 4-stream test, E2, and a green project.
+2. Run the real-UDP transfer:
+   ```
+   python scripts/agentkit.py run -- pytest tests/e2e/test_g3_real_udp.py
+   ```
+   Expected: `6 passed` and exit code 0.
+3. Run the E2 encryption test (all E1 to E4 run together):
+   ```
+   python scripts/agentkit.py run -- pytest tests/sim/test_encryption_integrity.py
+   ```
+   Expected: `4 passed` and exit code 0.
+4. Run the whole project:
+   ```
+   python scripts/agentkit.py run -- make check
+   ```
+   Expected: ruff, mypy, imports and all tests pass; exit code 0.
+5. Compare the real output with `progress/gates/G3.md`. Every row must be PASS before the gate closes.
+
+---

@@ -2261,3 +2261,33 @@ _Finished: 2026-12-09 16:15:10_
    Expected: ruff, mypy, import check and all tests pass; exit code 0.
 
 ---
+
+## B-W4-99 - Streams verification note for gate G4
+_Finished: 2026-12-09 16:31:29_
+
+**Files**
+- `progress/gates/G4-streams.md`: new verification note with both commands, exit codes, test counts, coverage and known weak spots.
+
+**What to do**
+1. Read the gate row:
+   ```
+   sed -n '11p' docs/spec/05-gates.md
+   ```
+   Expected: G4 needs the first benchmark, C1/C2 and C4; this note covers the streams part.
+2. Run the stream tests:
+   ```
+   python scripts/agentkit.py run -- pytest tests/unit/streams
+   ```
+   Expected: `53 passed`, exit code 0.
+3. Run the whole project:
+   ```
+   python scripts/agentkit.py run -- make check
+   ```
+   Expected: ruff, mypy, imports and `377 passed`, exit code 0.
+4. Check the note:
+   ```
+   python scripts/agentkit.py run -- test -s progress/gates/G4-streams.md
+   ```
+   Expected: no output, exit code 0.
+
+---

@@ -1,11 +1,11 @@
-# Progress report (generated 2026-12-09 16:15:10 - do not edit by hand)
+# Progress report (generated 2026-12-09 16:31:29 - do not edit by hand)
 
-**Overall: 63 / 114 required tasks done (55 %)**
+**Overall: 64 / 114 required tasks done (56 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
 | A | 22 | 0 | 0 | 13 |
-| B | 12 | 0 | 0 | 5 |
+| B | 13 | 0 | 0 | 4 |
 | C | 8 | 0 | 0 | 9 |
 | D | 7 | 0 | 0 | 7 |
 | E | 14 | 0 | 0 | 17 |
@@ -18,12 +18,13 @@
 
 ## Next ready task per role
 - A: nothing ready
-- B: B-W4-99 - Streams verification note for gate G4
+- B: nothing ready
 - C: C-W4-01 - NewReno class
 - D: D-W4-01 - R6 handshake loss
 - E: E-W4-01 - TCP baselines (single mux and parallel TLS)
 
 ## Recently finished
+- B-W4-99 - Streams verification note for gate G4 (2026-12-09 16:31:29)
 - B-W4-02 - Fairness test under loss (2026-12-09 16:15:10)
 - B-W4-01 - bytearray and memoryview instead of concatenation (2026-12-09 16:04:35)
 - E-W3-99 - Verification note for gate G3 (2026-12-09 15:54:37)
@@ -38,4 +39,3 @@
 - C-W3-01 - bytes_in_flight accounting and invariants (2026-12-09 14:03:56)
 - B-W3-02 - Receive caps in the connection (2026-12-09 13:20:43)
 - B-W3-01 - Four concurrent streams and interleaving (2026-12-09 13:12:01)
-- A-W3-02 - CONNECTION_CLOSE and idle timeout on real data (2026-12-09 11:33:23)

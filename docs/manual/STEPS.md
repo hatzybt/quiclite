@@ -1806,3 +1806,30 @@ _Finished: 2026-12-09 11:26:30_
    Expected output: `6 passed in 0.15s`, then `All checks passed!`, `Success: no issues found in 22 source files`, `imports ok`, and `339 passed in 209.34s` (both exit code 0; the full suite is slow because it includes the R3 simulator runs).
 
 ---
+
+## A-W3-02 - CONNECTION_CLOSE and idle timeout on real data
+_Finished: 2026-12-09 11:33:23_
+
+**Files**
+- `src/quiclite/core/connection.py`: no code change needed. `close()` stores one `_pending_close`; `datagrams_to_send()` emits it once as a ONE_RTT packet (sealed when keys exist), sets `closed = True`, and every later send/receive returns immediately. A received CLOSE reaches `_emit_close()`, which appends one `Closed` event and ignores repeats. `AuthError` is caught in `receive_datagram()` before frame dispatch, so a forged CLOSE changes only `auth_failures`.
+- `tests/unit/test_connection_close.py`: new, 4 tests: one sealed CLOSE produces exactly one `Closed(7, "bye")` on the server, a repeated CLOSE still gives one event, a valid packet delivered after close changes nothing, and a bit-flipped CLOSE is ignored until the genuine one arrives.
+- `progress/journal/A-W3-02.md` and `progress/status.json`: filled/updated by me and by `agentkit.py`.
+
+**What to do**
+1. Read `docs/spec/03-algorithms.md` section 8. Why: it says `close()` queues one CONNECTION_CLOSE and the connection then ignores everything, and a valid received CLOSE emits `Closed` once with no draining period.
+2. Start the task and switch to the branch:
+   ```bash
+   python scripts/agentkit.py start A-W3-02
+   git switch -c a/A-W3-02
+   ```
+   Why: `agentkit.py` creates the journal and the branch isolates your edits.
+3. Check `src/quiclite/core/connection.py`. `close()` should only set `_pending_close`; `datagrams_to_send()` should emit it once with flags ONE_RTT when keys exist, set `self.closed = True`, and return. `receive_datagram()` must open the packet before reading frames so an `AuthError` is caught and counted instead of reaching `CloseFrame`, and `_emit_close()` must be idempotent.
+4. Add `tests/unit/test_connection_close.py` with a settled encrypted client/server pair (default `Config()`). Test the four cases in the task: a normal sealed close reaches the peer with the same code and reason; delivering the same CLOSE packet twice still gives one `Closed`; a real packet delivered after close changes no stats and produces no datagrams; and flipping the tag byte of the CLOSE is ignored (only `auth_failures` changes) until the untouched packet arrives.
+5. Run the `Done when:` commands:
+   ```bash
+   python scripts/agentkit.py run -- pytest tests/unit/test_connection_close.py
+   python scripts/agentkit.py run -- make check
+   ```
+   Expected output: `4 passed in 0.14s`, then `All checks passed!`, `Success: no issues found in 22 source files`, `imports ok`, and `343 passed in 200.02s` (both exit code 0; the full suite is slow because of the R3 simulator tests).
+
+---

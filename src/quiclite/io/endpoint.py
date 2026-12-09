@@ -50,6 +50,7 @@ class ConnectionDriver:
         self.loop = loop
         self.peer_addr = peer_addr
         self.events: list[Event] = []
+        self.event_queue: asyncio.Queue[Event] = asyncio.Queue()
         self._on_close = on_close
         self._close_notified = False
         self._timer: asyncio.TimerHandle | None = None
@@ -68,6 +69,7 @@ class ConnectionDriver:
         if next_event is not None:
             while (event := next_event()) is not None:
                 self.events.append(event)
+                self.event_queue.put_nowait(event)
         if self._on_close is not None and not self._close_notified and self.closed:
             self._close_notified = True
             self._on_close(self)
@@ -115,6 +117,7 @@ class ServerEndpoint(asyncio.DatagramProtocol):
     def __init__(self, config: Config | None = None) -> None:
         self.config = Config() if config is None else config
         self.drivers: dict[bytes, ConnectionDriver] = {}
+        self.new_connections: asyncio.Queue[ConnectionDriver] = asyncio.Queue()
         self.transport: asyncio.DatagramTransport | None = None
         self.loop: asyncio.AbstractEventLoop | None = None
 
@@ -144,6 +147,7 @@ class ServerEndpoint(asyncio.DatagramProtocol):
                 on_close=partial(self._drop_driver, header.cid),
             )
             self.drivers[header.cid] = driver
+            self.new_connections.put_nowait(driver)
 
         driver.on_datagram(data, addr)
         if driver.closed and self.drivers.get(header.cid) is driver:

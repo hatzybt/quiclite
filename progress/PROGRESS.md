@@ -1,13 +1,13 @@
-# Progress report (generated 2026-12-09 14:46:09 - do not edit by hand)
+# Progress report (generated 2026-12-09 14:59:14 - do not edit by hand)
 
-**Overall: 55 / 114 required tasks done (48 %)**
+**Overall: 56 / 114 required tasks done (49 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
 | A | 21 | 0 | 0 | 14 |
 | B | 10 | 0 | 0 | 7 |
 | C | 8 | 0 | 0 | 9 |
-| D | 6 | 0 | 0 | 8 |
+| D | 7 | 0 | 0 | 7 |
 | E | 10 | 0 | 0 | 21 |
 
 ## In progress
@@ -20,10 +20,11 @@
 - A: nothing ready
 - B: nothing ready
 - C: nothing ready
-- D: D-W3-03 - Public async API
+- D: nothing ready
 - E: E-W3-01 - Seeded lossy UDP proxy
 
 ## Recently finished
+- D-W3-03 - Public async API (2026-12-09 14:59:14)
 - D-W3-02 - Connection id demux on the server (2026-12-09 14:46:09)
 - D-W3-01 - Clock and endpoint core (2026-12-09 14:30:28)
 - C-W3-02 - PTO backoff cap and reset rules (2026-12-09 14:13:08)
@@ -38,4 +39,3 @@
 - A-W2-04 - Wire handshake, streams and recovery together (2026-12-01 11:24:16)
 - A-W2-03 - Connection send path (plaintext) and qlog (2026-12-01 10:11:23)
 - A-W2-02 - Connection receive path (plaintext) (2026-11-30 12:39:33)
-- E-W2-02 - qlog sink (2026-11-30 12:31:25)

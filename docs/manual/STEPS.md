@@ -2010,3 +2010,35 @@ _Finished: 2026-12-09 14:46:09_
    Expected: ruff, mypy, import check and all tests pass; exit code 0.
 
 ---
+
+## D-W3-03 - Public async API
+_Finished: 2026-12-09 14:59:14_
+
+**Files**
+- `src/quiclite/io/api.py`: implemented `connect`, `serve`, `QuicServer` and `QuicConnection` plus a small client datagram protocol.
+- `src/quiclite/io/endpoint.py`: `ConnectionDriver` now has an `asyncio.Queue` of events; `ServerEndpoint` has a `new_connections` queue filled when a driver is created.
+- `tests/unit/crypto/test_api.py`: new real-UDP test for the whole API.
+
+**What to do**
+1. Read the API contract:
+   ```
+   sed -n '517,533p' docs/spec/02-contracts.md
+   ```
+   Expected: the exact names `connect`, `serve`, `QuicServer.accept/close`, `QuicConnection.open_stream/send/recv_event/close`.
+2. Look at the implementation:
+   ```
+   sed -n '1,120p' src/quiclite/io/api.py
+   ```
+   Expected: `connect` flushes the ClientHello and loops until `HandshakeDone`; `send` and `close` call `driver.flush()`; `recv_event` awaits the driver queue.
+3. Run the new test:
+   ```
+   python scripts/agentkit.py run -- pytest tests/unit/crypto/test_api.py -q
+   ```
+   Expected: `.` and exit code 0 (1 passed).
+4. Run the whole project check:
+   ```
+   python scripts/agentkit.py run -- make check
+   ```
+   Expected: ruff, mypy, import check and all tests pass; exit code 0.
+
+---

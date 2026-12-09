@@ -14,11 +14,13 @@ from quiclite.core.interfaces import (
     HandshakeDone,
     QlogSink,
     Rng,
+    SentPacket,
     StreamData,
 )
 from quiclite.core.recovery import Recovery
 from quiclite.core.streams import StreamManager
 from quiclite.wire.errors import (
+    ERR_IDLE_TIMEOUT,
     ERR_PROTOCOL_VIOLATION,
     AuthError,
     DecodeError,
@@ -85,6 +87,9 @@ class Connection:
         self._first_datagram_sent = False
         self._pending_close: CloseFrame | None = None
         self._received_packet = False
+        # spec 03 section 8: activity is a valid packet received or an ack-eliciting
+        # packet sent; construction itself counts as the first activity.
+        self._last_activity = now
 
     def _qlog(self, now: float, name: str, data: dict[str, Any]) -> None:
         if self.qlog is not None:
@@ -149,6 +154,7 @@ class Connection:
         ack_eliciting = any(is_ack_eliciting(frame) for frame in frames)
         if ack_eliciting:
             self.recovery.on_packet_sent(pn, now, len(datagram), True, frames)
+            self._last_activity = now
         self.stats["packets_sent"] += 1
         self._qlog(
             now,
@@ -171,11 +177,7 @@ class Connection:
             result = self.recovery.on_ack_received(frame, now)
             for packet in result.acked:
                 self.streams.on_frames_acked(packet.frames)
-            for packet in result.lost:
-                self.streams.on_frames_lost(packet.frames)
-                for lost_frame in packet.frames:
-                    if isinstance(lost_frame, CryptoFrame):
-                        self.crypto_queue.append(lost_frame)
+            self._route_lost(result.lost)
         elif isinstance(frame, CryptoFrame):
             self.crypto_queue.extend(self.handshake.on_crypto(frame))
         elif isinstance(frame, PingFrame):
@@ -184,6 +186,14 @@ class Connection:
         elif isinstance(frame, CloseFrame):
             self._emit_close(frame.error_code, frame.reason, now)
         # PaddingFrame needs no work.
+
+    def _route_lost(self, lost: Sequence[SentPacket]) -> None:
+        """Tell streams about lost frames and re-queue lost CRYPTO (03 section 4 step 6)."""
+        for packet in lost:
+            self.streams.on_frames_lost(packet.frames)
+            for lost_frame in packet.frames:
+                if isinstance(lost_frame, CryptoFrame):
+                    self.crypto_queue.append(lost_frame)
 
     def receive_datagram(self, data: bytes, now: float) -> None:
         """Receive one datagram following docs/spec/03-algorithms.md section 4."""
@@ -240,6 +250,7 @@ class Connection:
 
         # 8. A packet we kept is recorded (and will be acked by the send path).
         self.ack_tracker.on_packet_received(header.pn, now, ack_eliciting)
+        self._last_activity = now
         self.stats["packets_received"] += 1
         self._qlog(now, "packet_received", {"pn": header.pn, "size": len(data)})
 
@@ -346,10 +357,24 @@ class Connection:
         return frames if frames else [PingFrame()]
 
     def next_timeout(self) -> float | None:
-        return None
+        """Earliest of the recovery and idle deadlines, or None when closed (spec 03 s8)."""
+        if self.closed:
+            return None
+        idle_deadline = self._last_activity + self.config.idle_timeout
+        recovery_deadline = self.recovery.next_timeout()
+        if recovery_deadline is None:
+            return idle_deadline
+        return min(recovery_deadline, idle_deadline)
 
     def handle_timeout(self, now: float) -> None:
-        return
+        """Idle timeout first, else run the recovery timer (spec 03 section 8)."""
+        if self.closed:
+            return
+        if now >= self._last_activity + self.config.idle_timeout:
+            # An idle close is silent: no CONNECTION_CLOSE packet is queued.
+            self._emit_close(ERR_IDLE_TIMEOUT, "idle timeout", now)
+            return
+        self._route_lost(self.recovery.on_timeout(now))
 
     def next_event(self) -> Event | None:
         """Return the oldest queued event, or None when the queue is empty."""

@@ -1670,3 +1670,51 @@ _Finished: 2026-12-01 11:24:16_
    Expected output: `9 passed in 0.24s` for the pair tests, and `All checks passed!`, `Success: no issues found in 22 source files`, `imports ok`, and `302 passed in 52.46s` (both exit code 0).
 
 ---
+
+## A-W2-05 - Timers: next_timeout and handle_timeout
+_Finished: 2026-12-09 10:43:41_
+
+**Files**
+- `src/quiclite/core/connection.py`: imported `ERR_IDLE_TIMEOUT`; track `_last_activity` on construction, on every ack-eliciting packet sent, and on every valid packet received; added `_route_lost()` helper shared by ACK handling and timeouts; implemented `next_timeout()` (min of recovery and idle deadline, `None` when closed) and `handle_timeout(now)` (idle first, else `recovery.on_timeout` and lost-frame routing).
+- `tests/unit/test_connection_timers.py`: new, 3 tests covering a PTO that sets `probe_needed` and yields two probe packets, an idle close exactly once at the 1.0 s deadline, and `next_timeout()` returning `None` after a close.
+- `progress/journal/A-W2-05.md` and `progress/status.json`: written by `agentkit.py` and by me while filling the journal.
+
+**What to do**
+1. Read `docs/spec/03-algorithms.md` section 8 (Close and idle). Why: it fixes the idle deadline (`last_activity + config.idle_timeout`), what counts as activity (a valid packet received or an ack-eliciting packet sent), and the order in `handle_timeout` (idle first, then recovery).
+2. Start the task and switch to the branch:
+   ```bash
+   python scripts/agentkit.py start A-W2-05
+   git switch -c a/A-W2-05
+   ```
+   Why: `agentkit.py` creates the journal and the branch isolates your edits.
+3. In `src/quiclite/core/connection.py`, add `self._last_activity = now` at the end of `__init__`. In `_emit_packet`, set `self._last_activity = now` whenever `ack_eliciting` is true. In `receive_datagram`, set it right after `self.ack_tracker.on_packet_received(...)`. Why: the idle deadline must move forward only on real activity.
+4. Add the `_route_lost()` helper (loop over lost packets, call `streams.on_frames_lost(packet.frames)` and re-append lost `CryptoFrame`s to `crypto_queue`) and call it from the ACK branch of `_handle_frame`. Why: `handle_timeout` must route losses exactly like an ACK does (task A-W2-04 behavior).
+5. Implement the timers:
+   ```python
+   def next_timeout(self) -> float | None:
+       if self.closed:
+           return None
+       idle_deadline = self._last_activity + self.config.idle_timeout
+       recovery_deadline = self.recovery.next_timeout()
+       if recovery_deadline is None:
+           return idle_deadline
+       return min(recovery_deadline, idle_deadline)
+
+   def handle_timeout(self, now: float) -> None:
+       if self.closed:
+           return
+       if now >= self._last_activity + self.config.idle_timeout:
+           self._emit_close(ERR_IDLE_TIMEOUT, "idle timeout", now)
+           return
+       self._route_lost(self.recovery.on_timeout(now))
+   ```
+   Import `ERR_IDLE_TIMEOUT` from `quiclite.wire.errors`.
+6. Add `tests/unit/test_connection_timers.py` with the three tests shown in that file: send the ClientHello, take `next_timeout()`, call `handle_timeout()` at that time and check two probe packets; create a connection with `Config(idle_timeout=1.0)` and check the `Closed(ERR_IDLE_TIMEOUT, "idle timeout")` event appears exactly once at 1.0 s; check `next_timeout()` is `None` after a close.
+7. Run the `Done when:` commands:
+   ```bash
+   python scripts/agentkit.py run -- pytest tests/unit/test_connection_timers.py
+   python scripts/agentkit.py run -- make check
+   ```
+   Expected output: `3 passed in 0.17s` for the timer tests, and `All checks passed!`, `Success: no issues found in 22 source files`, `imports ok`, and `305 passed in 50.07s` (both exit code 0).
+
+---

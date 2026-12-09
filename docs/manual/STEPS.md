@@ -2105,3 +2105,33 @@ _Finished: 2026-12-09 15:18:54_
    Expected: ruff, mypy, import check and all tests pass; exit code 0.
 
 ---
+
+## E-W3-03 - Encryption integrity tests E1 to E4
+_Finished: 2026-12-09 15:29:55_
+
+**Files**
+- `tests/sim/test_encryption_integrity.py`: new file with the E1, E2, E3 and E4 tests plus a small simulator helper.
+
+**What to do**
+1. Read the four scenarios:
+   ```
+   sed -n '34,42p' docs/spec/04-test-catalog.md
+   ```
+   Expected: E1 marker never plaintext; E2 every flipped packet dropped with AuthError; E3 replay delivered once; E4 no `(key, pn)` repeat.
+2. Look at the helper and filters:
+   ```
+   sed -n '1,110p' tests/sim/test_encryption_integrity.py
+   ```
+   Expected: `_make_sim` builds two `Connection`s and two `SimLink`s; `_run_transfer` sends payloads with fin and collects `StreamData` until the FIN.
+3. Run the four tests:
+   ```
+   python scripts/agentkit.py run -- pytest tests/sim/test_encryption_integrity.py -q
+   ```
+   Expected: `....` and exit code 0 (4 passed).
+4. Run the whole project check:
+   ```
+   python scripts/agentkit.py run -- make check
+   ```
+   Expected: ruff, mypy, import check and all tests pass; exit code 0.
+
+---

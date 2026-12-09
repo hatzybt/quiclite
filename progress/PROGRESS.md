@@ -1,6 +1,6 @@
-# Progress report (generated 2026-12-09 15:18:54 - do not edit by hand)
+# Progress report (generated 2026-12-09 15:29:55 - do not edit by hand)
 
-**Overall: 58 / 114 required tasks done (50 %)**
+**Overall: 59 / 114 required tasks done (51 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
@@ -8,7 +8,7 @@
 | B | 10 | 0 | 0 | 7 |
 | C | 8 | 0 | 0 | 9 |
 | D | 7 | 0 | 0 | 7 |
-| E | 12 | 0 | 0 | 19 |
+| E | 13 | 0 | 0 | 18 |
 
 ## In progress
 - none
@@ -17,13 +17,14 @@
 - none
 
 ## Next ready task per role
-- A: nothing ready
+- A: A-W3-99 - Gate G3
 - B: nothing ready
 - C: nothing ready
 - D: nothing ready
-- E: E-W3-03 - Encryption integrity tests E1 to E4
+- E: E-W3-99 - Verification note for gate G3
 
 ## Recently finished
+- E-W3-03 - Encryption integrity tests E1 to E4 (2026-12-09 15:29:55)
 - E-W3-02 - Loopback end-to-end harness and G3 test (2026-12-09 15:18:54)
 - E-W3-01 - Seeded lossy UDP proxy (2026-12-09 15:09:04)
 - D-W3-03 - Public async API (2026-12-09 14:59:14)
@@ -38,4 +39,3 @@
 - A-W2-99 - Gate G2 (2026-12-09 11:15:24)
 - E-W2-03 - R3 harness and the G2 test (2026-12-09 11:01:40)
 - A-W2-05 - Timers: next_timeout and handle_timeout (2026-12-09 10:43:41)
-- A-W2-04 - Wire handshake, streams and recovery together (2026-12-01 11:24:16)

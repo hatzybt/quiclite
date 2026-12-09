@@ -2,7 +2,15 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Protocol
+import random
+from collections.abc import Callable
+from functools import partial
+from typing import Protocol, cast
+
+from quiclite.core.connection import Connection
+from quiclite.core.interfaces import Closed, Config, Event
+from quiclite.wire.errors import DecodeError
+from quiclite.wire.header import FLAG_HANDSHAKE, decode_packet
 
 
 class DatagramTransportLike(Protocol):
@@ -18,6 +26,7 @@ class ConnectionLike(Protocol):
     def datagrams_to_send(self, now: float) -> list[bytes]: ...
     def next_timeout(self) -> float | None: ...
     def handle_timeout(self, now: float) -> None: ...
+    def next_event(self) -> Event | None: ...
 
 
 class ConnectionDriver:
@@ -34,15 +43,34 @@ class ConnectionDriver:
         transport: DatagramTransportLike,
         loop: asyncio.AbstractEventLoop,
         peer_addr: tuple[str, int] | None = None,
+        on_close: Callable[[ConnectionDriver], None] | None = None,
     ) -> None:
         self.conn = conn
         self.transport = transport
         self.loop = loop
         self.peer_addr = peer_addr
+        self.events: list[Event] = []
+        self._on_close = on_close
+        self._close_notified = False
         self._timer: asyncio.TimerHandle | None = None
 
     def _now(self) -> float:
         return self.loop.time()
+
+    @property
+    def closed(self) -> bool:
+        """True once a ``Closed`` event has left the connection."""
+        return any(isinstance(event, Closed) for event in self.events)
+
+    def _collect_events(self) -> None:
+        # A real Connection always has next_event(); tiny test doubles may not.
+        next_event = getattr(self.conn, "next_event", None)
+        if next_event is not None:
+            while (event := next_event()) is not None:
+                self.events.append(event)
+        if self._on_close is not None and not self._close_notified and self.closed:
+            self._close_notified = True
+            self._on_close(self)
 
     def on_datagram(self, data: bytes, addr: tuple[str, int]) -> None:
         """Feed one received datagram to the connection, then send what it produced."""
@@ -52,6 +80,7 @@ class ConnectionDriver:
 
     def flush(self) -> None:
         """Send every pending datagram, then replace the timer with the next deadline."""
+        self._collect_events()
         now = self._now()
         datagrams = self.conn.datagrams_to_send(now)
         if datagrams:
@@ -78,3 +107,49 @@ class ConnectionDriver:
         self._timer = None
         self.conn.handle_timeout(self._now())
         self.flush()
+
+
+class ServerEndpoint(asyncio.DatagramProtocol):
+    """Demultiplex datagrams to one ``ConnectionDriver`` per connection id."""
+
+    def __init__(self, config: Config | None = None) -> None:
+        self.config = Config() if config is None else config
+        self.drivers: dict[bytes, ConnectionDriver] = {}
+        self.transport: asyncio.DatagramTransport | None = None
+        self.loop: asyncio.AbstractEventLoop | None = None
+
+    def connection_made(self, transport: asyncio.BaseTransport) -> None:
+        self.transport = cast(asyncio.DatagramTransport, transport)
+        self.loop = asyncio.get_running_loop()
+
+    def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
+        # The header is the only thing we decode here; the driver does the rest.
+        try:
+            header, _ = decode_packet(data)
+        except DecodeError:
+            return
+        if self.transport is None or self.loop is None:
+            return
+
+        driver = self.drivers.get(header.cid)
+        if driver is None:
+            # A new connection may only start with a plaintext HANDSHAKE packet.
+            if header.flags != FLAG_HANDSHAKE:
+                return
+            conn = Connection(False, self.config, random.SystemRandom(), self.loop.time())
+            driver = ConnectionDriver(
+                conn,
+                self.transport,
+                self.loop,
+                on_close=partial(self._drop_driver, header.cid),
+            )
+            self.drivers[header.cid] = driver
+
+        driver.on_datagram(data, addr)
+        if driver.closed and self.drivers.get(header.cid) is driver:
+            self._drop_driver(header.cid)
+
+    def _drop_driver(self, cid: bytes) -> None:
+        driver = self.drivers.pop(cid, None)
+        if driver is not None:
+            driver.cancel()

@@ -1979,3 +1979,34 @@ _Finished: 2026-12-09 14:30:28_
    Expected: ruff, mypy, import check and all tests pass; exit code 0.
 
 ---
+
+## D-W3-02 - Connection id demux on the server
+_Finished: 2026-12-09 14:46:09_
+
+**Files**
+- `src/quiclite/io/endpoint.py`: added `ServerEndpoint(asyncio.DatagramProtocol)`; `ConnectionDriver` now keeps its `events`, exposes `closed` and accepts an `on_close` callback.
+- `tests/unit/crypto/test_endpoint_demux.py`: new file with 2 tests on real UDP sockets on 127.0.0.1.
+
+**What to do**
+1. Read the header rules:
+   ```
+   sed -n '18,26p' docs/spec/01-wire-format.md
+   ```
+   Expected: 17-byte header, flags `0x01` HANDSHAKE and `0x02` ONE_RTT, bytes 1..8 are the CID.
+2. Look at the demux code:
+   ```
+   sed -n '/class ServerEndpoint/,$p' src/quiclite/io/endpoint.py
+   ```
+   Expected: `decode_packet`, a `drivers` dict, a new `Connection` only when `header.flags == FLAG_HANDSHAKE`, and `_drop_driver` cancelling the timer.
+3. Run the new tests:
+   ```
+   python scripts/agentkit.py run -- pytest tests/unit/crypto/test_endpoint_demux.py -q
+   ```
+   Expected: `..` and exit code 0 (2 passed).
+4. Run the whole project check:
+   ```
+   python scripts/agentkit.py run -- make check
+   ```
+   Expected: ruff, mypy, import check and all tests pass; exit code 0.
+
+---

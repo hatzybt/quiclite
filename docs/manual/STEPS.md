@@ -1749,3 +1749,33 @@ _Finished: 2026-12-09 11:01:40_
    Expected output: `28 passed in 140.25s` (time varies; the 25 R3 runs dominate), then `All checks passed!`, `Success: no issues found in 22 source files`, `imports ok`, and `333 passed in 200.74s` (both exit code 0). Use `R3_SEEDS=1` while iterating to keep it fast; set `R3_SEEDS=200` for the full catalog matrix.
 
 ---
+
+## A-W2-99 - Gate G2
+_Finished: 2026-12-09 11:15:24_
+
+**Files**
+- `progress/gates/G2.md`: new gate evidence table with both G2 commands, exit codes and PASS results.
+- `progress/journal/A-W2-99.md` and `progress/status.json`: filled/updated by me and by `agentkit.py`.
+
+**What to do**
+1. Read `docs/spec/05-gates.md` row G2. Why: it fixes the two criteria (plaintext 1 MB transfer, and the full `make check`).
+2. Start the task and switch to the branch:
+   ```bash
+   python scripts/agentkit.py start A-W2-99
+   git switch -c a/A-W2-99
+   ```
+   Why: `agentkit.py` creates the journal and the branch isolates your evidence commit.
+3. Run the G2 transfer test through the helper so the command and output are saved:
+   ```bash
+   python scripts/agentkit.py run -- pytest tests/sim/test_g2_plain_transfer.py
+   ```
+   Expected: `3 passed` and exit code 0.
+4. Run the full project check the same way:
+   ```bash
+   python scripts/agentkit.py run -- make check
+   ```
+   Expected: `All checks passed!`, `Success: no issues found in 22 source files`, `imports ok`, `333 passed` and exit code 0. This takes a few minutes because the R3 tests are included.
+5. Create `progress/gates/G2.md` with a table of command, exit code, PASS/FAIL and the owner role for any failure. A good shape is shown in `progress/gates/G1.md`. Why: the gate is only evidence if someone else can read the commands and results.
+6. Finish the task with `python scripts/agentkit.py done A-W2-99`, then `git add -A`, commit and push. Why: the gate must be reviewable from the repository.
+
+---

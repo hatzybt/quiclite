@@ -1779,3 +1779,30 @@ _Finished: 2026-12-09 11:15:24_
 6. Finish the task with `python scripts/agentkit.py done A-W2-99`, then `git add -A`, commit and push. Why: the gate must be reviewable from the repository.
 
 ---
+
+## A-W3-01 - Seal and open packets
+_Finished: 2026-12-09 11:26:30_
+
+**Files**
+- `src/quiclite/core/connection.py`: no code change needed. The sealing path from `A-W2-03`/`A-W2-04` already does exactly this task: `_is_sealed` only seals ONE_RTT when `config.encrypt` and keys exist, `_emit_packet` seals with `keys.seal(encode_header(header), pn, encode_frames(frames))`, `receive_datagram` opens with `keys.open(data[:HEADER_LEN], pn, body)`, `AuthError` increments `auth_failures` and qlogs `auth_failure`, a ONE_RTT packet with no keys is dropped, `_budget_left` subtracts `HEADER_LEN` + `AEAD_TAG_LEN`, and `key_installed` is qlogged on both sides.
+- `tests/unit/test_connection_crypto.py`: new, 6 tests: encrypted data delivery with no plaintext marker in any datagram, `key_installed` qlog on both sides, 1200-byte sealed packet budget (1167 frame bytes), one-bit tag corruption increments `auth_failures` and the connection keeps delivering data, replay is a duplicate and delivers once, and a ONE_RTT packet before keys is dropped.
+- `progress/journal/A-W3-01.md` and `progress/status.json`: filled/updated by me and by `agentkit.py`.
+
+**What to do**
+1. Read `docs/spec/03-algorithms.md` sections 3 and 4 and `docs/spec/01-wire-format.md` section 4. Why: they say ONE_RTT payloads are sealed when `config.encrypt` is true, the header is the AEAD associated data, and the nonce is the IV XOR the packet number.
+2. Start the task and switch to the branch:
+   ```bash
+   python scripts/agentkit.py start A-W3-01
+   git switch -c a/A-W3-01
+   ```
+   Why: `agentkit.py` creates the journal and the branch isolates your edits.
+3. Check `src/quiclite/core/connection.py`. The key points are `_is_sealed()` (ONE_RTT + `config.encrypt` + keys), `_emit_packet()` (`keys.seal(encode_header(header), self.pn, plaintext)`), `receive_datagram()` (`keys.open(data[:HEADER_LEN], header.pn, body)`, `AuthError` -> `stats["auth_failures"] += 1` + `auth_failure` qlog + return), and `_budget_left()` (`max_datagram_size - HEADER_LEN - AEAD_TAG_LEN`). If any of these is missing or different, fix it before writing tests.
+4. Add `tests/unit/test_connection_crypto.py`. Use `Config()` with no `encrypt=False`. Write small helpers that move datagrams between a client and a server for several rounds and keep every datagram so you can search them. For the corruption test, flip the last byte of a sealed datagram (the tag) so it must raise `AuthError`; deliver the untouched datagram afterwards to prove the connection still works. For the replay test, deliver the same sealed datagram twice and compare `packets_received` before/after so earlier handshake packets do not confuse the count.
+5. Run the `Done when:` commands:
+   ```bash
+   python scripts/agentkit.py run -- pytest tests/unit/test_connection_crypto.py
+   python scripts/agentkit.py run -- make check
+   ```
+   Expected output: `6 passed in 0.15s`, then `All checks passed!`, `Success: no issues found in 22 source files`, `imports ok`, and `339 passed in 209.34s` (both exit code 0; the full suite is slow because it includes the R3 simulator runs).
+
+---

@@ -1,13 +1,13 @@
-# Progress report (generated 2026-12-09 14:13:08 - do not edit by hand)
+# Progress report (generated 2026-12-09 14:30:28 - do not edit by hand)
 
-**Overall: 53 / 114 required tasks done (46 %)**
+**Overall: 54 / 114 required tasks done (47 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
 | A | 21 | 0 | 0 | 14 |
 | B | 10 | 0 | 0 | 7 |
 | C | 8 | 0 | 0 | 9 |
-| D | 4 | 0 | 0 | 10 |
+| D | 5 | 0 | 0 | 9 |
 | E | 10 | 0 | 0 | 21 |
 
 ## In progress
@@ -20,10 +20,11 @@
 - A: nothing ready
 - B: nothing ready
 - C: nothing ready
-- D: D-W3-01 - Clock and endpoint core
+- D: D-W3-02 - Connection id demux on the server
 - E: E-W3-01 - Seeded lossy UDP proxy
 
 ## Recently finished
+- D-W3-01 - Clock and endpoint core (2026-12-09 14:30:28)
 - C-W3-02 - PTO backoff cap and reset rules (2026-12-09 14:13:08)
 - C-W3-01 - bytes_in_flight accounting and invariants (2026-12-09 14:03:56)
 - B-W3-02 - Receive caps in the connection (2026-12-09 13:20:43)
@@ -38,4 +39,3 @@
 - A-W2-02 - Connection receive path (plaintext) (2026-11-30 12:39:33)
 - E-W2-02 - qlog sink (2026-11-30 12:31:25)
 - E-W2-01 - Reorder, duplication, jitter (2026-11-30 12:28:10)
-- D-W2-02 - Handshake server side and idempotence (2026-11-27 11:53:21)

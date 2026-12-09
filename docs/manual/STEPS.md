@@ -1947,3 +1947,35 @@ _Finished: 2026-12-09 14:13:08_
    Expected: lint, types and all tests pass, exit code 0. This proves the new file follows the project style (for example `zip(..., strict=True)`).
 
 ---
+
+## D-W3-01 - Clock and endpoint core
+_Finished: 2026-12-09 14:30:28_
+
+**Files**
+- `src/quiclite/io/clock.py`: added `monotonic_now() -> float` returning `time.monotonic()`.
+- `src/quiclite/io/endpoint.py`: added `ConnectionDriver` with `on_datagram`, `flush`, `cancel`, one `call_at` timer, and `Protocol` types for the connection and transport.
+- `tests/unit/crypto/test_endpoint_clock.py`: new file with 6 tests using a fake transport, fake connection and fake loop.
+
+**What to do**
+1. See the clock rule in the task:
+   ```
+   sed -n '50,58p' docs/agent/tasks/D-crypto-io.md
+   ```
+   Expected: `monotonic_now()` returns `time.monotonic()` and the driver uses `loop.time()` for both the connection and `call_at`.
+2. Look at the implementation:
+   ```
+   sed -n '1,40p' src/quiclite/io/endpoint.py
+   ```
+   Expected: class `ConnectionDriver`, `_now()` returning `self.loop.time()`, and `_arm_timer()` cancelling `self._timer` first.
+3. Run the new tests:
+   ```
+   python scripts/agentkit.py run -- pytest tests/unit/crypto/test_endpoint_clock.py -q
+   ```
+   Expected: `......` and exit code 0 (6 passed).
+4. Run the whole project check:
+   ```
+   python scripts/agentkit.py run -- make check
+   ```
+   Expected: ruff, mypy, import check and all tests pass; exit code 0.
+
+---

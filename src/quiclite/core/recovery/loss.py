@@ -4,12 +4,12 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from quiclite.core.interfaces import AckResult, Config, SentPacket
+from quiclite.core.recovery.newreno import NewReno
 from quiclite.core.recovery.rtt import RttEstimator
 from quiclite.core.recovery.sent_packets import SentPackets
 from quiclite.wire.frames import AckFrame, Frame
 
 # docs/spec/03-algorithms.md section 1: constants used by loss detection.
-_INITIAL_CWND = 10 * 1200
 K_PACKET_THRESHOLD = 3
 K_TIME_THRESHOLD = 9 / 8
 K_GRANULARITY = 0.001  # seconds
@@ -26,8 +26,9 @@ class Recovery:
     def __init__(self, config: Config) -> None:
         self.config = config
         self.bytes_in_flight = 0
-        self.cwnd = _INITIAL_CWND
-        self.ssthresh = float("inf")
+        self._cc = NewReno()
+        self.cwnd = self._cc.cwnd
+        self.ssthresh = self._cc.ssthresh
         self.probe_needed = False
         self._rtt = RttEstimator()
         self.smoothed_rtt = self._rtt.smoothed_rtt
@@ -72,7 +73,10 @@ class Recovery:
                 self.bytes_in_flight -= pkt.size
         self.largest_acked = max(self.largest_acked, ack.largest)
 
-        # spec 03 section 6 step 4: detect new losses, then reset the PTO counter.
+        # spec 03 section 6 step 4: tell congestion control about the acks, then
+        # detect new losses (which may cut the window once for this flight).
+        self._cc.on_packets_acked(acked, now)
+        self._sync_cwnd()
         lost = self.detect_lost(now)
         self.pto_count = 0
         return AckResult(acked, lost)
@@ -103,10 +107,19 @@ class Recovery:
             self._sent.pop(pkt.pn)
             if pkt.in_flight:
                 self.bytes_in_flight -= pkt.size
-            # Congestion control is told here once NewReno is connected (C-W4-02).
+
+        if lost:
+            # Many losses in one flight still cause ONE NewReno reduction.
+            self._cc.on_packets_lost(lost, now)
+            self._sync_cwnd()
 
         self.loss_time = min(waiting_until) if waiting_until else None
         return sorted(lost, key=lambda pkt: pkt.pn)
+
+    def _sync_cwnd(self) -> None:
+        """Mirror NewReno's plain attributes for the rest of the connection."""
+        self.cwnd = self._cc.cwnd
+        self.ssthresh = self._cc.ssthresh
 
     def on_timeout(self, now: float) -> list[SentPacket]:
         """Time-threshold losses if loss_time is due; else a PTO (returns [], sets probe_needed)."""
@@ -134,5 +147,5 @@ class Recovery:
         return last_sent + pto_interval * 2.0 ** min(self.pto_count, MAX_PTO_BACKOFF_EXP)
 
     def can_send(self, size: int) -> bool:
-        # Congestion control is connected in task C-W4-02; allow everything for now.
-        return True
+        """True when ``size`` bytes still fit inside the congestion window."""
+        return self.bytes_in_flight + size <= self.cwnd

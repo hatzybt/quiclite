@@ -1,4 +1,4 @@
-# Progress report (generated 2026-12-09 16:42:54 - do not edit by hand)
+# Progress report (generated 2026-12-09 16:53:53 - do not edit by hand)
 
 **Overall: 65 / 114 required tasks done (57 %)**
 
@@ -6,7 +6,7 @@
 | --- | --- | --- | --- | --- |
 | A | 22 | 0 | 0 | 13 |
 | B | 13 | 0 | 0 | 4 |
-| C | 9 | 0 | 0 | 8 |
+| C | 9 | 0 | 1 | 7 |
 | D | 7 | 0 | 0 | 7 |
 | E | 14 | 0 | 0 | 17 |
 
@@ -14,12 +14,12 @@
 - none
 
 ## Blocked
-- none
+- C-W4-02 - Connect NewReno to Recovery
 
 ## Next ready task per role
 - A: nothing ready
 - B: nothing ready
-- C: C-W4-02 - Connect NewReno to Recovery
+- C: nothing ready
 - D: D-W4-01 - R6 handshake loss
 - E: E-W4-01 - TCP baselines (single mux and parallel TLS)
 

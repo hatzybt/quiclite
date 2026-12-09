@@ -1860,3 +1860,31 @@ _Finished: 2026-12-09 13:12:01_
    Expected output: `2 passed in 0.14s`, then `All checks passed!`, `Success: no issues found in 22 source files`, `imports ok`, and `345 passed in 229.55s` (both exit code 0; the full suite includes the slow R3 simulator tests).
 
 ---
+
+## B-W3-02 - Receive caps in the connection
+_Finished: 2026-12-09 13:20:43_
+
+**Files**
+- `tests/unit/streams/test_manager_caps.py`: new, 2 tests. The per-stream test fills a 100-byte stream window without ever calling `read_ready`, confirms total buffered bytes stay <= 100, checks a further frame raises `ReceiveWindowExceeded` with `buffered_bytes()` unchanged, then reads and shows the same frame is accepted. The connection test fills two streams up to a 100-byte connection window, rejects a third stream, and shows reading frees space.
+- `progress/journal/B-W3-02.md` and `progress/status.json`: filled/updated by me and by `agentkit.py`.
+- `src/quiclite/core/streams/manager.py`: no change needed; `on_stream_frame()` already compares new bytes against `stream_recv_window` and total buffered bytes against `conn_recv_window` before storing anything.
+
+**What to do**
+1. Read `docs/spec/03-algorithms.md` section 5 (receive window bullet) and ADR-0001 item 6. Why: the caps are windows on buffered, unread bytes; a frame that does not fit raises `ReceiveWindowExceeded` and the connection drops the packet without acking it, so the sender retries later.
+2. Start the task and switch to the branch:
+   ```bash
+   python scripts/agentkit.py start B-W3-02
+   git switch -c b/B-W3-02
+   ```
+   Why: `agentkit.py` creates the journal and the branch isolates your edits.
+3. Create `tests/unit/streams/test_manager_caps.py`. Add a small `_buffered(manager)` helper that sums `state.recv.buffered_bytes()` over `manager._streams`. Why: that is the value both caps limit.
+4. Test the per-stream cap with `Config(stream_recv_window=100, conn_recv_window=1000)`: deliver frames at offsets 0 and 50 of 50 bytes each without calling `read_ready`; assert buffered stays <= 100; assert the frame at offset 100 raises `ReceiveWindowExceeded` and leaves `buffered_bytes()` unchanged; call `read_ready()` and then deliver the same frame, which must now fit.
+5. Test the connection cap with `Config(stream_recv_window=1000, conn_recv_window=100)`: fill stream 0 with 60 bytes and stream 4 with 40, assert the total is 100, expect a one-byte frame on stream 8 to raise and leave both bytes and `manager._streams` unchanged, then read and accept the same frame.
+6. Run the `Done when:` commands:
+   ```bash
+   python scripts/agentkit.py run -- pytest tests/unit/streams/test_manager_caps.py
+   python scripts/agentkit.py run -- make check
+   ```
+   Expected output: `2 passed in 0.13s`, then `All checks passed!`, `Success: no issues found in 22 source files`, `imports ok`, and `347 passed in 218.68s` (both exit code 0; the full suite includes the slow R3 simulator tests).
+
+---

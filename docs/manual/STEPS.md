@@ -2166,3 +2166,30 @@ _Finished: 2026-12-09 15:45:50_
 5. Compare the real output with `progress/gates/G3.md`. Every row must be PASS before the gate closes.
 
 ---
+
+## E-W3-99 - Verification note for gate G3
+_Finished: 2026-12-09 15:54:37_
+
+**Files**
+- `progress/gates/G3-e2e.md`: new verification note with the command, exit code and observed output.
+
+**What to do**
+1. Read the gate row and the previous evidence:
+   ```
+   sed -n '10p' docs/spec/05-gates.md
+   cat progress/gates/G3.md
+   ```
+   Expected: G3 needs the real-UDP 4-stream transfer and E2.
+2. Run all end-to-end and simulator tests:
+   ```
+   python scripts/agentkit.py run -- pytest tests/e2e tests/sim
+   ```
+   Expected: `70 passed` and exit code 0.
+3. Check that the note exists:
+   ```
+   python scripts/agentkit.py run -- test -s progress/gates/G3-e2e.md
+   ```
+   Expected: no output, exit code 0.
+4. Compare the real output with `progress/gates/G3-e2e.md`.
+
+---

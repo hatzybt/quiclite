@@ -2074,3 +2074,34 @@ _Finished: 2026-12-09 15:09:04_
    Expected: ruff, mypy, import check and all tests pass; exit code 0.
 
 ---
+
+## E-W3-02 - Loopback end-to-end harness and G3 test
+_Finished: 2026-12-09 15:18:54_
+
+**Files**
+- `tests/e2e/harness.py`: new file with `TransferResult` and `transfer_via_proxy(loss, seed, streams=4, nbytes=250_000)`.
+- `tests/e2e/test_g3_real_udp.py`: new G3 test parametrized over loss 0.0/0.05 and seeds 1, 2, 3.
+
+**What to do**
+1. Read the gate:
+   ```
+   sed -n '10p' docs/spec/05-gates.md
+   ```
+   Expected: G3 is an encrypted 4-stream transfer over real UDP through the proxy at 0 % and 5 % loss, byte-exact.
+2. Look at the harness:
+   ```
+   sed -n '1,70p' tests/e2e/harness.py
+   ```
+   Expected: `serve`, `LossyProxy`, `connect`; stream ids from `client.open_stream()`; accumulate `StreamData` until all FINs; `asyncio.wait_for(..., 60)`.
+3. Run the G3 test:
+   ```
+   python scripts/agentkit.py run -- pytest tests/e2e/test_g3_real_udp.py -q
+   ```
+   Expected: `......` and exit code 0 (6 passed).
+4. Run the whole project check:
+   ```
+   python scripts/agentkit.py run -- make check
+   ```
+   Expected: ruff, mypy, import check and all tests pass; exit code 0.
+
+---

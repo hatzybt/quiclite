@@ -2556,3 +2556,40 @@ python scripts/agentkit.py run -- make check
 4. Why: `certs.py` creates a throw-away self-signed certificate with the `cryptography` package. `single_mux.py` starts a TLS echo server with `asyncio.start_server(..., ssl=context)`. The wire format is an 8-byte header (`stream_id`, `length`) followed by the payload. The server records `time.perf_counter()` after each full message and sends that timestamp back; the client returns `(stream_id, t_write, t_deliver)`. `parallel.py` calls the same low-level helpers but opens one TLS connection per stream.
 
 ---
+
+## E-W4-02 - netem namespace scripts (human steps inside)
+_Finished: 2026-12-10 15:57:13_
+
+**Files**
+- tools/netem/setup_ns.sh: new root-only script; validates `RTT_MS LOSS_PERCENT RATE_MBIT`, creates `qa`/`qb` and the veth pair, adds delay/loss on both ends, adds rate plus `limit 100` on qa egress, prints every command and cleans up on failure.
+- tools/netem/teardown.sh: new root-only script; deletes `qa` and `qb` idempotently.
+- tools/netem/run_in_ns.md: manual for running commands in a namespace, with a worked ping example.
+
+**What to do**
+1. Go to the repository root:
+```bash
+cd /home/hatzy/Projects/quiclite
+```
+2. Check that the scripts parse:
+```bash
+python scripts/agentkit.py run -- bash -n tools/netem/setup_ns.sh
+python scripts/agentkit.py run -- bash -n tools/netem/teardown.sh
+```
+   Expect no output and exit code 0.
+3. A human with root creates the namespace pair:
+```bash
+sudo bash tools/netem/setup_ns.sh 50 1 20
+```
+   The arguments are RTT in ms, loss percent, and rate in Mbit/s. Save the printed `ip`/`tc` commands with the benchmark result.
+4. Verify the link from inside `qa`:
+```bash
+sudo ip netns exec qa ping -c 3 10.99.0.2
+```
+   Expect about 50 ms RTT, with occasional loss because 1% is applied each way.
+5. Remove the pair when finished:
+```bash
+sudo bash tools/netem/teardown.sh
+```
+6. Why: `qa` is the client (10.99.0.1) and `qb` is the server (10.99.0.2). The setup script puts `RTT/2` delay and the requested loss on both veths, then puts the rate limit and a 100-packet queue only on `qa` egress, the bottleneck for a client-to-server bulk transfer. A failure trap removes both namespaces if setup stops early.
+
+---

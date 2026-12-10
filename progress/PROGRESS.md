@@ -1,6 +1,6 @@
-# Progress report (generated 2026-12-10 15:08:22 - do not edit by hand)
+# Progress report (generated 2026-12-10 15:57:13 - do not edit by hand)
 
-**Overall: 73 / 114 required tasks done (64 %)**
+**Overall: 74 / 114 required tasks done (64 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
@@ -8,7 +8,7 @@
 | B | 13 | 0 | 0 | 4 |
 | C | 11 | 0 | 0 | 6 |
 | D | 10 | 0 | 0 | 4 |
-| E | 15 | 0 | 0 | 16 |
+| E | 16 | 0 | 0 | 15 |
 
 ## In progress
 - none
@@ -21,9 +21,10 @@
 - B: nothing ready
 - C: nothing ready
 - D: nothing ready
-- E: E-W4-02 - netem namespace scripts (human steps inside)
+- E: E-W4-03 - Simulator bandwidth limit and the C4 invariant
 
 ## Recently finished
+- E-W4-02 - netem namespace scripts (human steps inside) (2026-12-10 15:57:13)
 - E-W4-01 - TCP baselines (single mux and parallel TLS) (2026-12-10 15:08:22)
 - D-W4-03 - Measure the end-to-end throughput ceiling (2026-12-10 14:58:53)
 - D-W4-02 - Close edge cases in io (2026-12-10 14:50:14)
@@ -38,4 +39,3 @@
 - B-W4-01 - bytearray and memoryview instead of concatenation (2026-12-09 16:04:35)
 - E-W3-99 - Verification note for gate G3 (2026-12-09 15:54:37)
 - A-W3-99 - Gate G3 (2026-12-09 15:45:50)
-- E-W3-03 - Encryption integrity tests E1 to E4 (2026-12-09 15:29:55)

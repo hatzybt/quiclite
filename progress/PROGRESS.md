@@ -1,6 +1,6 @@
-# Progress report (generated 2026-12-10 14:58:53 - do not edit by hand)
+# Progress report (generated 2026-12-10 15:08:22 - do not edit by hand)
 
-**Overall: 72 / 114 required tasks done (63 %)**
+**Overall: 73 / 114 required tasks done (64 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
@@ -8,7 +8,7 @@
 | B | 13 | 0 | 0 | 4 |
 | C | 11 | 0 | 0 | 6 |
 | D | 10 | 0 | 0 | 4 |
-| E | 14 | 0 | 0 | 17 |
+| E | 15 | 0 | 0 | 16 |
 
 ## In progress
 - none
@@ -21,9 +21,10 @@
 - B: nothing ready
 - C: nothing ready
 - D: nothing ready
-- E: E-W4-01 - TCP baselines (single mux and parallel TLS)
+- E: E-W4-02 - netem namespace scripts (human steps inside)
 
 ## Recently finished
+- E-W4-01 - TCP baselines (single mux and parallel TLS) (2026-12-10 15:08:22)
 - D-W4-03 - Measure the end-to-end throughput ceiling (2026-12-10 14:58:53)
 - D-W4-02 - Close edge cases in io (2026-12-10 14:50:14)
 - D-W4-01 - R6 handshake loss (2026-12-10 14:44:39)
@@ -38,4 +39,3 @@
 - E-W3-99 - Verification note for gate G3 (2026-12-09 15:54:37)
 - A-W3-99 - Gate G3 (2026-12-09 15:45:50)
 - E-W3-03 - Encryption integrity tests E1 to E4 (2026-12-09 15:29:55)
-- E-W3-02 - Loopback end-to-end harness and G3 test (2026-12-09 15:18:54)

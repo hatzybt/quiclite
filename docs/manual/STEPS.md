@@ -2528,3 +2528,31 @@ python scripts/agentkit.py run -- make check
 6. Why: the benchmark sends one 20 MB stream over loopback with encryption and the normal handshake. Wall time covers just the transfer, from `client.send()` until the server emits the FIN event; CPU percent is `time.process_time()` divided by that wall time. A high CPU percent shows the interpreter is already busy, so benchmark link rates must stay comfortably below this measured ceiling.
 
 ---
+
+## E-W4-01 - TCP baselines (single mux and parallel TLS)
+_Finished: 2026-12-10 15:08:22_
+
+**Files**
+- tools/tcp_baseline/certs.py: generates a temporary self-signed RSA certificate and key, valid for 127.0.0.1.
+- tools/tcp_baseline/single_mux.py: TLS echo server plus a client that multiplexes all streams over one connection.
+- tools/tcp_baseline/parallel.py: same API with one TLS connection per stream.
+- tests/e2e/test_tcp_baseline.py: loopback tests for both baselines with 8 streams, 16 KB messages and 0.2 s of traffic.
+
+**What to do**
+1. Go to the repository root:
+```bash
+cd /home/hatzy/Projects/quiclite
+```
+2. Run only the TCP baseline tests:
+```bash
+python scripts/agentkit.py run -- pytest tests/e2e/test_tcp_baseline.py
+```
+   Expect `2 passed` and exit code 0.
+3. Run the full project check:
+```bash
+python scripts/agentkit.py run -- make check
+```
+   Expect ruff `All checks passed!`, mypy `Success: no issues found in 22 source files`, imports `imports ok`, and `443 passed`.
+4. Why: `certs.py` creates a throw-away self-signed certificate with the `cryptography` package. `single_mux.py` starts a TLS echo server with `asyncio.start_server(..., ssl=context)`. The wire format is an 8-byte header (`stream_id`, `length`) followed by the payload. The server records `time.perf_counter()` after each full message and sends that timestamp back; the client returns `(stream_id, t_write, t_deliver)`. `parallel.py` calls the same low-level helpers but opens one TLS connection per stream.
+
+---

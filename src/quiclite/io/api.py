@@ -45,6 +45,8 @@ class QuicConnection:
         self._closed = True
         self.driver.conn.close(error_code, reason)
         self.driver.flush()
+        if not self.driver.closed:
+            self.driver.queue_local_close(error_code, reason)
         if self._owns_transport:
             transport = cast(asyncio.DatagramTransport, self.driver.transport)
             self.driver.loop.call_soon(transport.close)

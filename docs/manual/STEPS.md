@@ -2470,3 +2470,30 @@ python scripts/agentkit.py run -- make check
 5. Why: each test starts one encrypted `Connection` per side over the virtual simulator. A link filter drops exactly one datagram. If the ClientHello is lost, the client PTO retransmits it; if the ServerHello is lost, the retransmitted ClientHello makes the server resend the same ServerHello. The test waits until both `client_events` and `server_events` contain `HandshakeDone`, and asserts that this happens in at most 3 virtual seconds (about one PTO for these initial RTT settings).
 
 ---
+
+## D-W4-02 - Close edge cases in io
+_Finished: 2026-12-10 14:50:14_
+
+**Files**
+- src/quiclite/io/endpoint.py: made the close callback signature match how it is called; added `queue_local_close()` so a locally closed connection also publishes its final `Closed` event.
+- src/quiclite/io/api.py: after flushing the CLOSE packet, queue the local `Closed` event when the peer has not already closed us.
+- tests/unit/crypto/test_api_close.py: four real-UDP tests for close flushing, server driver/timer cleanup, final `recv_event()`, and double close.
+
+**What to do**
+1. Go to the repository root:
+```bash
+cd /home/hatzy/Projects/quiclite
+```
+2. Run only the close-edge tests:
+```bash
+python scripts/agentkit.py run -- pytest tests/unit/crypto/test_api_close.py
+```
+   Expect `4 passed` and exit code 0.
+3. Run the full project check:
+```bash
+python scripts/agentkit.py run -- make check
+```
+   Expect ruff `All checks passed!`, mypy `Success: no issues found in 22 source files`, imports `imports ok`, and `441 passed`.
+4. Why: each test opens a real UDP server and client through `serve()`/`connect()`. The first test records the client transport's `sendto`/`close` order and decrypts the last sent datagram to prove it is a CLOSE frame. The second checks that the server removes the driver and cancels its timer after receiving Closed. The third awaits `recv_event()` after a local close, and the fourth calls `close()` twice to prove it is harmless.
+
+---

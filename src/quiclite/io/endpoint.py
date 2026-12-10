@@ -70,9 +70,19 @@ class ConnectionDriver:
             while (event := next_event()) is not None:
                 self.events.append(event)
                 self.event_queue.put_nowait(event)
+        self._notify_close()
+
+    def _notify_close(self) -> None:
         if self._on_close is not None and not self._close_notified and self.closed:
             self._close_notified = True
             self._on_close(self)
+
+    def queue_local_close(self, error_code: int, reason: str) -> None:
+        """Queue the app's own final ``Closed`` after a locally initiated close."""
+        event = Closed(error_code, reason)
+        self.events.append(event)
+        self.event_queue.put_nowait(event)
+        self._notify_close()
 
     def on_datagram(self, data: bytes, addr: tuple[str, int]) -> None:
         """Feed one received datagram to the connection, then send what it produced."""
@@ -153,7 +163,7 @@ class ServerEndpoint(asyncio.DatagramProtocol):
         if driver.closed and self.drivers.get(header.cid) is driver:
             self._drop_driver(header.cid)
 
-    def _drop_driver(self, cid: bytes) -> None:
+    def _drop_driver(self, cid: bytes, _driver: ConnectionDriver | None = None) -> None:
         driver = self.drivers.pop(cid, None)
         if driver is not None:
             driver.cancel()

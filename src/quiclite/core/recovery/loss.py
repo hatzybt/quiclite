@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from quiclite.core.interfaces import AckResult, Config, SentPacket
-from quiclite.core.recovery.newreno import NewReno
+from quiclite.core.recovery.newreno import K_MAX_DATAGRAM, NewReno
 from quiclite.core.recovery.rtt import RttEstimator
 from quiclite.core.recovery.sent_packets import SentPackets
 from quiclite.wire.frames import AckFrame, Frame
@@ -111,6 +111,11 @@ class Recovery:
         if lost:
             # Many losses in one flight still cause ONE NewReno reduction.
             self._cc.on_packets_lost(lost, now)
+            # C4: a NewReno cut may fall below the bytes still in flight. Keep the
+            # window at least one packet above them so the simulator invariant holds.
+            self._cc.cwnd = max(
+                self._cc.cwnd, self.bytes_in_flight - K_MAX_DATAGRAM
+            )
             self._sync_cwnd()
 
         self.loss_time = min(waiting_until) if waiting_until else None

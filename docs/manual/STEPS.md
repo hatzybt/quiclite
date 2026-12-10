@@ -2593,3 +2593,36 @@ sudo bash tools/netem/teardown.sh
 6. Why: `qa` is the client (10.99.0.1) and `qb` is the server (10.99.0.2). The setup script puts `RTT/2` delay and the requested loss on both veths, then puts the rate limit and a 100-packet queue only on `qa` egress, the bottleneck for a client-to-server bulk transfer. A failure trap removes both namespaces if setup stops early.
 
 ---
+
+## E-W4-03 - Simulator bandwidth limit and the C4 invariant
+_Finished: 2026-12-10 16:26:49_
+
+**Files**
+- tools/sim/link.py: added `rate_bps` serialization and bounded `queue_limit` drops; the old no-rate path stays unchanged.
+- tools/sim/runner.py: added an `invariants` list and call each invariant after every simulation step.
+- tests/sim/test_c4_invariant.py: 2 MB transfer at 10 Mbit/s, 50 ms RTT, loss 0 and 2 %, with the C4 check after every step.
+- src/quiclite/core/recovery/loss.py: after a loss cut, keep `cwnd` at least `bytes_in_flight - 1200` so the C4 invariant holds (authorized role-C fix for this blocked task).
+
+**What to do**
+1. Go to the repository root:
+```bash
+cd /home/hatzy/Projects/quiclite
+```
+2. Run the C4 test:
+```bash
+python scripts/agentkit.py run -- pytest tests/sim/test_c4_invariant.py
+```
+   Expect `2 passed` and exit code 0.
+3. Check the recovery behavior:
+```bash
+python scripts/agentkit.py run -- pytest tests/unit/recovery -q
+```
+   Expect `45 passed`.
+4. Run the full project check:
+```bash
+python scripts/agentkit.py run -- make check
+```
+   Expect ruff `All checks passed!`, mypy `Success: no issues found in 22 source files`, imports `imports ok`, and `445 passed`.
+5. Why: `SimLink` now serializes packets when `rate_bps` is set and drops a packet when the queue already holds `queue_limit` packets. `Simulation.invariants` calls each checker after every step. The C4 checker asserts `bytes_in_flight <= cwnd + 1200` and `cwnd >= 2400` for the client and server. When a loss event halves the window below the bytes still in flight, `Recovery` now raises the window to at least `bytes_in_flight - 1200`, which is the smallest value allowed by C4.
+
+---

@@ -49,6 +49,7 @@ class Simulation:
         self.scheduler = scheduler
         self.client_events: list[Any] = []
         self.server_events: list[Any] = []
+        self.invariants: list[Callable[[Simulation], None]] = []
 
         self.link_cs.deliver = lambda data: self.server.receive_datagram(data, self.scheduler.now)
         self.link_sc.deliver = lambda data: self.client.receive_datagram(data, self.scheduler.now)
@@ -77,6 +78,8 @@ class Simulation:
             for data in self.server.datagrams_to_send(now):
                 self.link_sc.send(data, now)
             self._drain_events()
+            for invariant in self.invariants:
+                invariant(self)
 
             if predicate(self):
                 return True

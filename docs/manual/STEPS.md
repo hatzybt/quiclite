@@ -2497,3 +2497,34 @@ python scripts/agentkit.py run -- make check
 4. Why: each test opens a real UDP server and client through `serve()`/`connect()`. The first test records the client transport's `sendto`/`close` order and decrypts the last sent datagram to prove it is a CLOSE frame. The second checks that the server removes the driver and cancels its timer after receiving Closed. The third awaits `recv_event()` after a local close, and the fourth calls `close()` twice to prove it is harmless.
 
 ---
+
+## D-W4-03 - Measure the end-to-end throughput ceiling
+_Finished: 2026-12-10 14:58:53_
+
+**Files**
+- tests/unit/crypto/bench_loopback.py: 20 MB one-stream loopback benchmark through `io/api.py`; prints seconds, Mbit/s and process CPU percent.
+- docs/report/throughput-ceiling-e2e.md: recorded three runs, median, and the benchmark-link recommendation.
+
+**What to do**
+1. Go to the repository root:
+```bash
+cd /home/hatzy/Projects/quiclite
+```
+2. Run the loopback benchmark once:
+```bash
+python scripts/agentkit.py run -- python tests/unit/crypto/bench_loopback.py
+```
+   Expect one line like `bytes=20000000 seconds=20.8820 mbit_s=7.66 cpu_percent=99.93`.
+3. Run it two more times and write all three results into `docs/report/throughput-ceiling-e2e.md`. Take the median Mbit/s (the middle value after sorting: 7.44, 7.66, 7.87).
+4. Check the report is non-empty:
+```bash
+python scripts/agentkit.py run -- test -s docs/report/throughput-ceiling-e2e.md
+```
+5. Run the full project check:
+```bash
+python scripts/agentkit.py run -- make check
+```
+   Expect ruff `All checks passed!`, mypy `Success: no issues found in 22 source files`, imports `imports ok`, and `441 passed`.
+6. Why: the benchmark sends one 20 MB stream over loopback with encryption and the normal handshake. Wall time covers just the transfer, from `client.send()` until the server emits the FIN event; CPU percent is `time.process_time()` divided by that wall time. A high CPU percent shows the interpreter is already busy, so benchmark link rates must stay comfortably below this measured ceiling.
+
+---

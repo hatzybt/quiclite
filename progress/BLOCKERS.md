@@ -4,4 +4,4 @@
 - [2026-12-01 10:25:51] **A-W2-80** (Fix gate G2 findings for role A): Cannot start: progress/gates/G2.md (the task's only Read file and source of FAIL rows) does not exist because gate G2 has not run  -> journal: progress/journal/A-W2-80.md
 - [2026-12-01 11:19:40] **A-W2-04** (Wire handshake, streams and recovery together): make check fails on 8 tests in 4 out-of-scope test files  -> journal: progress/journal/A-W2-04.md
 - [2026-12-09 16:53:53] **C-W4-02** (Connect NewReno to Recovery): make check fails: real cwnd gate makes 4MB R3/E2 sim transfers exceed 60s; tests are role E files  -> journal: progress/journal/C-W4-02.md
-- [2026-12-10 16:20:18] **E-W4-03** (Simulator bandwidth limit and the C4 invariant): C4 invariant fails at 2% loss: Recovery halves cwnd below bytes_in_flight; needs role C/A fix  -> journal: progress/journal/E-W4-03.md
+

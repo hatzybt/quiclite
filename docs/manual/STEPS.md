@@ -2418,3 +2418,29 @@ _Finished: 2026-12-09 17:13:07_
    Expected: `384 passed` and `394 passed`, both exit code 0.
 
 ---
+
+## C-W4-03 - Tests C1 and C2
+_Finished: 2026-12-10 14:39:20_
+
+**Files**
+- tests/unit/recovery/test_congestion_c1_c2.py: added three unit tests for C1 and C2 using `Recovery` with a fake 50 ms RTT.
+
+**What to do**
+1. Go to the repository root:
+```bash
+cd /home/hatzy/Projects/quiclite
+```
+2. Create the test file `tests/unit/recovery/test_congestion_c1_c2.py` exactly as committed.
+3. Run the C1/C2 tests:
+```bash
+python scripts/agentkit.py run -- pytest tests/unit/recovery/test_congestion_c1_c2.py
+```
+   Expect `3 passed` (or `... [100%]`) and exit code 0.
+4. Run the whole project check:
+```bash
+python scripts/agentkit.py run -- make check
+```
+   Expect ruff `All checks passed!`, mypy `Success: no issues found in 22 source files`, imports `imports ok`, and `397 passed`.
+5. Why: C1 sends one cwnd worth of 1200-byte packets, acks them one RTT (0.05 s) later, and checks cwnd grows by a factor between 1.8 and 2.2 per round. C2 first drives the connection through a loss (which halves cwnd and sets `ssthresh`), then checks that a single further loss halves `cwnd` again to `ssthresh`; the test also confirms that five losses within the same flight do not reduce cwnd more than once.
+
+---

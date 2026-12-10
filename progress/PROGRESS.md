@@ -1,13 +1,13 @@
-# Progress report (generated 2026-12-10 14:39:20 - do not edit by hand)
+# Progress report (generated 2026-12-10 14:44:39 - do not edit by hand)
 
-**Overall: 69 / 114 required tasks done (60 %)**
+**Overall: 70 / 114 required tasks done (61 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
 | A | 24 | 0 | 0 | 11 |
 | B | 13 | 0 | 0 | 4 |
 | C | 11 | 0 | 0 | 6 |
-| D | 7 | 0 | 0 | 7 |
+| D | 8 | 0 | 0 | 6 |
 | E | 14 | 0 | 0 | 17 |
 
 ## In progress
@@ -20,10 +20,11 @@
 - A: nothing ready
 - B: nothing ready
 - C: nothing ready
-- D: D-W4-01 - R6 handshake loss
+- D: D-W4-02 - Close edge cases in io
 - E: E-W4-01 - TCP baselines (single mux and parallel TLS)
 
 ## Recently finished
+- D-W4-01 - R6 handshake loss (2026-12-10 14:44:39)
 - C-W4-03 - Tests C1 and C2 (2026-12-10 14:39:20)
 - A-W4-02 - Fix integration bugs found by G3 and week 4 (2026-12-09 17:13:07)
 - A-W4-01 - Gate sending on the congestion window (2026-12-09 17:09:16)
@@ -38,4 +39,3 @@
 - E-W3-02 - Loopback end-to-end harness and G3 test (2026-12-09 15:18:54)
 - E-W3-01 - Seeded lossy UDP proxy (2026-12-09 15:09:04)
 - D-W3-03 - Public async API (2026-12-09 14:59:14)
-- D-W3-02 - Connection id demux on the server (2026-12-09 14:46:09)

@@ -2444,3 +2444,29 @@ python scripts/agentkit.py run -- make check
 5. Why: C1 sends one cwnd worth of 1200-byte packets, acks them one RTT (0.05 s) later, and checks cwnd grows by a factor between 1.8 and 2.2 per round. C2 first drives the connection through a loss (which halves cwnd and sets `ssthresh`), then checks that a single further loss halves `cwnd` again to `ssthresh`; the test also confirms that five losses within the same flight do not reduce cwnd more than once.
 
 ---
+
+## D-W4-01 - R6 handshake loss
+_Finished: 2026-12-10 14:44:39_
+
+**Files**
+- tests/sim/test_r6_handshake_loss.py: new R6 simulator test; drops the first client datagram or the first server reply for 20 seeds each and checks both handshakes finish.
+
+**What to do**
+1. Go to the repository root:
+```bash
+cd /home/hatzy/Projects/quiclite
+```
+2. Create the test file `tests/sim/test_r6_handshake_loss.py` exactly as committed.
+3. Run only the R6 tests:
+```bash
+python scripts/agentkit.py run -- pytest tests/sim/test_r6_handshake_loss.py
+```
+   Expect `40 passed` and exit code 0.
+4. Run the full project check:
+```bash
+python scripts/agentkit.py run -- make check
+```
+   Expect ruff `All checks passed!`, mypy `Success: no issues found in 22 source files`, imports `imports ok`, and `437 passed`.
+5. Why: each test starts one encrypted `Connection` per side over the virtual simulator. A link filter drops exactly one datagram. If the ClientHello is lost, the client PTO retransmits it; if the ServerHello is lost, the retransmitted ClientHello makes the server resend the same ServerHello. The test waits until both `client_events` and `server_events` contain `HandshakeDone`, and asserts that this happens in at most 3 virtual seconds (about one PTO for these initial RTT settings).
+
+---

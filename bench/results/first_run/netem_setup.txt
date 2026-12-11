@@ -1,0 +1,17 @@
++ ip netns add qa
++ ip netns add qb
++ ip link add veth-qa type veth peer name veth-qb
++ ip link set veth-qa netns qa
++ ip link set veth-qb netns qb
++ ip -n qa addr add 10.99.0.1/24 dev veth-qa
++ ip -n qb addr add 10.99.0.2/24 dev veth-qb
++ ip -n qa link set dev veth-qa up
++ ip -n qb link set dev veth-qb up
++ ip -n qa link set dev lo up
++ ip -n qb link set dev lo up
++ ip netns exec qa tc qdisc add dev veth-qa root netem delay 25.000ms loss 1% rate 20mbit limit 100
++ ip netns exec qb tc qdisc add dev veth-qb root netem delay 25.000ms loss 1%
+
+qa = client 10.99.0.1, qb = server 10.99.0.2
+delay 25.000ms on each link, loss 1% each way, rate 20mbit on qa egress
+Remove everything with: sudo bash tools/netem/teardown.sh

@@ -2626,3 +2626,41 @@ python scripts/agentkit.py run -- make check
 5. Why: `SimLink` now serializes packets when `rate_bps` is set and drops a packet when the queue already holds `queue_limit` packets. `Simulation.invariants` calls each checker after every step. The C4 checker asserts `bytes_in_flight <= cwnd + 1200` and `cwnd >= 2400` for the client and server. When a loss event halves the window below the bytes still in flight, `Recovery` now raises the window to at least `bytes_in_flight - 1200`, which is the smallest value allowed by C4.
 
 ---
+
+## E-W4-04 - First benchmark run and the C3 plot (human steps inside)
+_Finished: 2026-12-11 10:03:57_
+
+**Files**
+- bench/first_run.py: new root-only orchestrator (QUIC-lite server/client and TCP single-mux server/client subcommands, netem setup, summary and matplotlib plot).
+- bench/results/first_run/summary.json: goodput, kernel/Python versions, exact tc commands and commit hash.
+- bench/results/first_run/c3_cwnd.png: cwnd and bytes_in_flight over time from the qlog.
+- bench/results/first_run/quic.qlog: client qlog of the QUIC-lite transfer.
+- bench/results/first_run/tcp_timings.json: per-message write/deliver times for the TCP baseline.
+- bench/results/first_run/netem_setup.txt: full output of the namespace setup script.
+
+**What to do**
+1. Go to the repository root and install the bench extras once (matplotlib is in the `bench` extra):
+```bash
+cd /home/hatzy/Projects/quiclite
+.venv/bin/python -m pip install -e ".[bench]"
+```
+2. Run the whole benchmark as root. The script creates `qa`/`qb` itself, runs both transports and removes the namespaces in a `finally` block:
+```bash
+sudo -E .venv/bin/python bench/first_run.py
+```
+   Expect two `wrote ...` lines and a JSON summary. This takes a few seconds because the link is limited to 20 Mbit/s.
+3. Check the saved numbers and the plot:
+```bash
+python scripts/agentkit.py run -- test -s bench/results/first_run/summary.json
+python scripts/agentkit.py run -- test -s bench/results/first_run/c3_cwnd.png
+.venv/bin/python -c "import json; print(json.load(open('bench/results/first_run/summary.json'))['quic'])"
+```
+   Expect both checks to exit 0 and the last line to print the QUIC goodput dictionary.
+4. Rebuild only the PNG from the existing qlog (no root needed):
+```bash
+.venv/bin/python bench/first_run.py --plot-only
+```
+   Expect `wrote .../c3_cwnd.png`. The plot has one `cwnd` line and one `bytes_in_flight` line over time.
+5. Why: `bench/first_run.py` calls `tools/netem/setup_ns.sh 50 1 20`, starts the QUIC-lite server with `ip netns exec qb`, starts the client in `qa`, waits for the server's `done` stream, then repeats the same pattern with the single-connection TLS/TCP baseline. It reads the two result JSONs to compute goodput in Mbit/s, reads `git rev-parse HEAD`, and parses the `metrics` qlog events into the C3 plot. If you ever need to clean up by hand, run `sudo bash tools/netem/teardown.sh`.
+
+---

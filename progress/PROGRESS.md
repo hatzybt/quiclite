@@ -1,6 +1,6 @@
-# Progress report (generated 2026-12-10 16:26:49 - do not edit by hand)
+# Progress report (generated 2026-12-11 10:03:57 - do not edit by hand)
 
-**Overall: 75 / 114 required tasks done (65 %)**
+**Overall: 76 / 114 required tasks done (66 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
@@ -8,7 +8,7 @@
 | B | 13 | 0 | 0 | 4 |
 | C | 11 | 0 | 0 | 6 |
 | D | 10 | 0 | 0 | 4 |
-| E | 17 | 0 | 0 | 14 |
+| E | 18 | 0 | 0 | 13 |
 
 ## In progress
 - none
@@ -17,13 +17,14 @@
 - none
 
 ## Next ready task per role
-- A: nothing ready
+- A: A-W4-99 - Gate G4
 - B: nothing ready
 - C: nothing ready
 - D: nothing ready
-- E: E-W4-04 - First benchmark run and the C3 plot (human steps inside)
+- E: nothing ready
 
 ## Recently finished
+- E-W4-04 - First benchmark run and the C3 plot (human steps inside) (2026-12-11 10:03:57)
 - E-W4-03 - Simulator bandwidth limit and the C4 invariant (2026-12-10 16:26:49)
 - E-W4-02 - netem namespace scripts (human steps inside) (2026-12-10 15:57:13)
 - E-W4-01 - TCP baselines (single mux and parallel TLS) (2026-12-10 15:08:22)
@@ -38,4 +39,3 @@
 - B-W4-99 - Streams verification note for gate G4 (2026-12-09 16:31:29)
 - B-W4-02 - Fairness test under loss (2026-12-09 16:15:10)
 - B-W4-01 - bytearray and memoryview instead of concatenation (2026-12-09 16:04:35)
-- E-W3-99 - Verification note for gate G3 (2026-12-09 15:54:37)

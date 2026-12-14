@@ -1,10 +1,10 @@
-# Progress report (generated 2026-12-14 09:52:28 - do not edit by hand)
+# Progress report (generated 2026-12-14 10:00:29 - do not edit by hand)
 
-**Overall: 78 / 114 required tasks done (68 %)**
+**Overall: 79 / 114 required tasks done (69 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
-| A | 26 | 0 | 0 | 9 |
+| A | 27 | 0 | 0 | 8 |
 | B | 13 | 0 | 0 | 4 |
 | C | 11 | 0 | 0 | 6 |
 | D | 10 | 0 | 0 | 4 |
@@ -17,13 +17,14 @@
 - none
 
 ## Next ready task per role
-- A: A-W5-02 - Handshake retransmit review
+- A: nothing ready
 - B: B-W5-01 - Overlapping retransmits, FIN reordering, zero-length FIN
 - C: C-W5-01 - R5 tail loss and PTO timing
 - D: D-W5-01 - R7 blackhole
 - E: E-W5-01 - Soak tool with invariants and watchdog
 
 ## Recently finished
+- A-W5-02 - Handshake retransmit review (2026-12-14 10:00:29)
 - A-W5-01 - Close during loss and packets after close (2026-12-14 09:52:28)
 - A-W4-99 - Gate G4 (2026-12-14 09:30:49)
 - E-W4-04 - First benchmark run and the C3 plot (human steps inside) (2026-12-11 10:03:57)
@@ -38,4 +39,3 @@
 - A-W4-01 - Gate sending on the congestion window (2026-12-09 17:09:16)
 - C-W4-02 - Connect NewReno to Recovery (2026-12-09 17:05:46)
 - C-W4-01 - NewReno class (2026-12-09 16:42:54)
-- B-W4-99 - Streams verification note for gate G4 (2026-12-09 16:31:29)

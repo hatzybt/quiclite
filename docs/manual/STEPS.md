@@ -2730,3 +2730,31 @@ python scripts/agentkit.py run -- make check
 4. Why: the first test finishes the handshake at 20 % loss, calls `client.close()`, and waits until the server is closed. If the CLOSE packet is lost, the server closes on its 5 s idle timer instead, so the run ends either way without a busy loop. The second test closes the client, injects an extra ONE_RTT datagram, and asserts the stats and the send queue do not change. The third closes immediately after construction and waits for the plaintext CONNECTION_CLOSE to reach the server, proving the handshake close cannot hang.
 
 ---
+
+## A-W5-02 - Handshake retransmit review
+_Finished: 2026-12-14 10:00:29_
+
+**Files**
+- tests/sim/test_connection_handshake_retx.py: new simulator tests for the four handshake retransmission scenarios (5 seeds each).
+- progress/journal/A-W5-02.md: this journal.
+- progress/status.json, progress/PROGRESS.md, docs/manual/STEPS.md: updated by `agentkit.py done`.
+
+**What to do**
+1. Go to the repository root and check out the task branch:
+```bash
+cd /home/hatzy/Projects/quiclite
+git switch a/A-W5-02
+```
+2. Run the handshake retransmission tests:
+```bash
+python scripts/agentkit.py run -- pytest tests/sim/test_connection_handshake_retx.py -q
+```
+   Expect `20 passed` and exit code 0.
+3. Run the whole project check:
+```bash
+python scripts/agentkit.py run -- make check
+```
+   Expect ruff `All checks passed!`, mypy `Success: no issues found in 22 source files`, `imports ok`, and `468 passed`.
+4. Why: `_run()` builds a real encrypted client/server pair behind two simulated links. The filters drop the first datagram on the chosen link (`client hello`, `server hello`, or both), and `_FirstDuplicateLink` sends the first ClientHello twice. `Simulation.run_until` stops only when both sides have emitted `HandshakeDone`, so a hang would return False and fail the test. The code repairs a lost ClientHello with the recovery PTO probe (resend CRYPTO), and a duplicate ClientHello makes `Handshake.on_crypto` return the same ServerHello again.
+
+---

@@ -3099,3 +3099,49 @@ Goal: run the soak, watch a good run and a bad seed, and see the watchdog work.
    Expected: lint/types/imports ok and `526 passed`.
 
 ---
+
+## E-W5-02 - Nightly CI soak
+_Finished: 2026-12-14 15:27:28_
+
+**Files**
+- `.github/workflows/nightly.yml`: new workflow `Nightly soak`. Triggers `schedule: cron "0 2 * * *"`
+  and `workflow_dispatch`. One job `soak` on `ubuntu-latest`, `timeout-minutes: 60`, steps:
+  `actions/checkout@v4`; `actions/setup-python@v5` with `python-version: "3.12"`;
+  `pip install -e ".[dev]"`; `set -o pipefail` + `python tools/soak.py --seeds 1000 2>&1 | tee
+  soak-1000.log`; `actions/upload-artifact@v4` (`name: soak-1000`, `path: soak-1000.log`,
+  `if-no-files-found: error`) guarded by `if: always()` so the log survives failed nights.
+
+**What to do**
+Goal: add the nightly soak yourself and see that it fails when the soak fails.
+
+1. Open `.github/workflows/ci.yml` and read it. Why: `nightly.yml` should look like it - same
+   actions, same `pip install`, so there is only one way to set up this project in CI.
+2. Create `.github/workflows/nightly.yml` with: `name: Nightly soak`; `on:` with `schedule: - cron:
+   "0 2 * * *"` and `workflow_dispatch:`; `jobs: soak:`; `runs-on: ubuntu-latest`;
+   `timeout-minutes: 60`.
+3. Add the steps: `actions/checkout@v4`; `actions/setup-python@v5` with `python-version: "3.12"`;
+   `run: pip install -e ".[dev]"`.
+4. Add the soak step as a block (`run: |`):
+   ```
+   set -o pipefail
+   python tools/soak.py --seeds 1000 2>&1 | tee soak-1000.log
+   ```
+   Why `pipefail`: a `| tee` pipeline reports `tee`'s status, so without it a night with failing
+   seeds would end green. With it, the job goes red.
+5. Add the upload step: `uses: actions/upload-artifact@v4`, `if: always()`,
+   `with: name: soak-1000`, `path: soak-1000.log`, `if-no-files-found: error`. Why `if: always()`:
+   the log matters most on the night it fails.
+6. Check the required string:
+   ```
+   python -c "import pathlib; assert 'soak.py' in pathlib.Path('.github/workflows/nightly.yml').read_text(); print('ok')"
+   ```
+   Expected: `ok`, exit code 0.
+7. Check the pipeline behaves like CI does (takes ~2 s):
+   ```
+   set -o pipefail; python tools/soak.py --seeds 5 2>&1 | tee /tmp/soak.log; echo "exit=$?"
+   ```
+   Expected: `0 failures out of 5` then `exit=0`. Then run it with a bad flag (`--bogus`):
+   expected `exit=2`. Why: proves the pipeline passes the real exit code through `tee`.
+8. Run the whole check once: `make check` -> expected `526 passed`.
+
+---

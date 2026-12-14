@@ -182,7 +182,12 @@ def test_r8_deep_reordering_causes_spurious_losses() -> None:
 
 
 def test_r8_spurious_losses_are_reported_through_stats() -> None:
-    """Spec 03 section 9: Connection.stats["spurious_losses"] mirrors Recovery."""
+    """Spec 03 section 9: Connection.stats["spurious_losses"] mirrors Recovery.
+
+    ``Connection`` (owner A) copies the counter out of ``Recovery`` on every ACK and on
+    every recovery timeout, so the two values must agree and neither may be zero, because
+    deep reordering always produces spurious losses in this scenario.
+    """
     counts = [
         (
             _run(seed).client.conn.stats["spurious_losses"],  # type: ignore[union-attr]
@@ -191,12 +196,5 @@ def test_r8_spurious_losses_are_reported_through_stats() -> None:
         for seed in SEEDS
     ]
 
-    # Owner A writes this key in src/quiclite/core/connection.py, which task C-W5-03 is
-    # not allowed to edit (see progress/journal/C-W5-03.md section 5).
-    if all(reported == 0 and actual >= 0 for reported, actual in counts):
-        pytest.xfail(
-            "connection.py does not copy Recovery.spurious_losses into stats yet; "
-            "asked role A in progress/journal/C-W5-03.md section 5"
-        )
-    assert all(reported == actual for reported, actual in counts)
-    assert any(reported > 0 for reported, _actual in counts)
+    assert all(reported == actual for reported, actual in counts), counts
+    assert all(reported > 0 for reported, _actual in counts), counts

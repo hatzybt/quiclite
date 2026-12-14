@@ -1,6 +1,6 @@
-# Progress report (generated 2026-12-14 15:12:11 - do not edit by hand)
+# Progress report (generated 2026-12-14 15:20:00 - do not edit by hand)
 
-**Overall: 85 / 114 required tasks done (74 %)**
+**Overall: 86 / 114 required tasks done (75 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
@@ -8,22 +8,23 @@
 | B | 14 | 0 | 0 | 3 |
 | C | 14 | 0 | 0 | 3 |
 | D | 12 | 0 | 0 | 2 |
-| E | 18 | 0 | 1 | 12 |
+| E | 19 | 0 | 0 | 12 |
 
 ## In progress
 - none
 
 ## Blocked
-- E-W5-01 - Soak tool with invariants and watchdog
+- none
 
 ## Next ready task per role
 - A: nothing ready
 - B: nothing ready
 - C: nothing ready
 - D: nothing ready
-- E: nothing ready
+- E: E-W5-02 - Nightly CI soak
 
 ## Recently finished
+- E-W5-01 - Soak tool with invariants and watchdog (2026-12-14 15:20:00)
 - D-W5-02 - Timer drift and resource cleanup (2026-12-14 15:08:19)
 - D-W5-01 - R7 blackhole (2026-12-14 14:54:10)
 - C-W5-03 - R8 duplicates, reordering and spurious loss counting (2026-12-14 14:35:30)
@@ -38,4 +39,3 @@
 - E-W4-02 - netem namespace scripts (human steps inside) (2026-12-10 15:57:13)
 - E-W4-01 - TCP baselines (single mux and parallel TLS) (2026-12-10 15:08:22)
 - D-W4-03 - Measure the end-to-end throughput ceiling (2026-12-10 14:58:53)
-- D-W4-02 - Close edge cases in io (2026-12-10 14:50:14)

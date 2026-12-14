@@ -3033,3 +3033,69 @@ Goal: see the leak test pass, and see that a past deadline is cleaned to "now".
    Expected: a `DONE D-W5-02` line instead of `NOT DONE:` lines.
 
 ---
+
+## E-W5-01 - Soak tool with invariants and watchdog
+_Finished: 2026-12-14 15:20:00_
+
+**Files**
+- `tools/soak.py`: new tool. `--seeds N [--start S]` / `--seed X`; `params_for(seed)` derives the
+  scenario from the seed only; `C4Checker` (ADR 0004: cwnd floor, one-packet slack, two probe
+  packets per unanswered PTO, credit for a cwnd reduction) runs on every simulator step; the
+  `step()` predicate holds the 60 s stall watchdog and the completion check; `main()` prints the
+  FAIL lines and the summary and returns 1 on any failure.
+- `tests/sim/test_soak_tool.py`: new, 9 tests - `--seeds 5` exits 0 (subprocess), `--seed 3` prints
+  the same output twice, params depend on the seed only, and the checker has teeth (rejects a
+  cwnd below 2400 and a large overshoot), still allows the one-packet slack / probe allowance /
+  reduction credit, plus the watchdog path.
+- `docs/adr/0004-c4-invariant-with-probes-and-cwnd-reductions.md`: new ADR written after the human
+  chose option 1 (spec decision recorded through `agentkit.py adr`, as `04-when-stuck.md` says).
+  This file is outside the task's `Files:` line on purpose: it records A's decision, it changes no
+  code, and `docs/spec/*` itself must not be edited by role E.
+- `progress/` files written by the helper script.
+
+**What to do**
+Goal: run the soak, watch a good run and a bad seed, and see the watchdog work.
+
+1. Read the decision first: `docs/adr/0004-c4-invariant-with-probes-and-cwnd-reductions.md`. Why:
+   it says what "the C4 invariants" means at 20 % loss, so you are not surprised by the formula.
+2. Run a short soak from the repo root:
+   ```
+   python tools/soak.py --seeds 5
+   ```
+   Expected: a single line `0 failures out of 5` and exit code 0 (`echo $?` prints 0). Why: seeds
+   0-4 include a good mix of loss; a clean run means no invariant, stall or byte mismatch.
+3. Run one seed twice and compare:
+   ```
+   python tools/soak.py --seed 3 > /tmp/a.txt; python tools/soak.py --seed 3 > /tmp/b.txt; diff /tmp/a.txt /tmp/b.txt
+   ```
+   Expected: no diff output. Why: every random source is derived from the seed, so a replay of a
+   failure is a replay of the same run.
+4. Look at one seed's parameters in Python:
+   ```
+   python -c "from tools import soak; print(soak.params_for(3))"
+   ```
+   Expected: a `Params(loss=..., reorder=..., dup=..., streams=..., nbytes=...)` line. Why: this
+   is the only source of scenario parameters - no global RNG, no time, no environment.
+5. Run the real thing (about 9 s):
+   ```
+   python tools/soak.py --seeds 20
+   ```
+   Expected: `0 failures out of 20`, exit 0.
+6. See the invariant bite: copy the tool, remove `ONE_PACKET` from the `limit =` line in
+   `C4Checker.__call__`, and run the copy on 3 seeds.
+   Expected: `FAIL seed=1 reason=client: in_flight 4800 over limit 4586 (...)  replay: ...` and
+   exit 1. Why: without the slack the checker flags a legal packet, which proves it is really
+   measuring `bytes_in_flight` against `cwnd`.
+7. See the watchdog bite:
+   ```
+   python -m pytest tests/sim/test_soak_tool.py -q -k watchdog
+   ```
+   Expected: `1 passed`. Why: the test sets `STALL_LIMIT` to 1 ms, so the tool must report
+   `stalled ...` instead of running forever.
+8. Full check:
+   ```
+   python scripts/agentkit.py run -- make check
+   ```
+   Expected: lint/types/imports ok and `526 passed`.
+
+---

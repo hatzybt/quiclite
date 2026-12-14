@@ -218,6 +218,17 @@ Steps:
 3. Write progress/triage/INDEX.md: a table seed, owner, one-line symptom. Tell the human which owner must fix what (they use `<ROLE>-W5-80`). Do not fix other roles' code.
 Done when: `python scripts/agentkit.py run -- test -s progress/triage/INDEX.md` exits 0 (write "no failures" if there are none).
 
+### E-W5-80 - Soak fixes from the E-W5-03 triage
+Depends on: E-W5-03
+Files: tools/soak.py, tests/sim/test_soak_tool.py, docs/adr/0005-*.md
+Read: progress/triage/INDEX.md, docs/spec/03-algorithms.md (section 3 step 5, section 6, section 8)
+Steps:
+1. Check C4 where it can be measured: on every send (spec 03 section 3 step 5, "never send more than `cwnd` allows, except probes"), not on a per-step in-flight ceiling that needs a probe credit. Count one PTO's two probe packets as the only allowed overshoot, keep `cwnd >= 2400`, and drop the `2400 * pto_count` credit that produced the 30 false positives in progress/triage/.
+2. Use `Config(encrypt=True, idle_timeout=300.0)` like every other lossy simulator test (`tests/sim/test_r3_bulk.py`, `test_r7_blackhole.py`, `test_r8_dup_reorder.py`), so PTO backoff (spec 03 section 6) cannot idle-close a transfer mid-flight (triage seeds 206, 229, 317, 657).
+3. Make the stall watchdog a deadlock watchdog: fail a seed only when no byte is delivered AND no datagram is sent or received for 60 virtual seconds, so a legal PTO backoff gap is not called a stall.
+4. Write `docs/adr/0005-*.md` recording 1-3 (it supersedes the checking method, not the decision, of ADR 0004), and update the tests: a send past `cwnd` without a probe still fails, a probe pair and a cwnd reduction still pass.
+Done when: `python scripts/agentkit.py run -- pytest tests/sim/test_soak_tool.py` exits 0 and `python scripts/agentkit.py run --timeout 3600 -- python tools/soak.py --seeds 1000` exits 0.
+
 ## Week 6 - Benchmarks and plots
 
 ### E-W6-01 - Scenario files for H1 to H5

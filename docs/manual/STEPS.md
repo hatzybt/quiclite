@@ -3190,3 +3190,52 @@ Goal: repeat the triage and check my two conclusions yourself.
    Expected: exit 0 and all tests passing.
 
 ---
+
+## E-W5-80 - Soak fixes from the E-W5-03 triage
+_Finished: 2026-12-14 16:58:59_
+
+**Files**
+- `tools/soak.py`: `gate_violation()` checks the send gate per built batch (free window + one PTO's
+  two probe packets + 8 bytes per packet for the encoder overshoot); `Watched` wraps a connection,
+  remembers `last_traffic` and applies the gate at send time; `C4Checker` keeps the `cwnd >= 2400`
+  floor and reports any recorded gate violation; `quiet_budget()` / `quiet_reason()` implement the
+  backoff-aware deadlock watchdog; `Config(encrypt=True, idle_timeout=300.0)`.
+- `tests/sim/test_soak_tool.py`: rewritten for the new method, 18 tests (gate inside/outside the
+  window, one probe pair allowed, more than one rejected, no credit without a PTO, encoder slack,
+  cwnd floor, checker, watchdog floor/backoff/deep-gap, plus the three end-to-end checks).
+- `docs/adr/0005-check-c4-at-the-send-gate-and-a-real-idle-timeout.md`: new ADR (accepted) recording
+  the change and the two role A findings.
+- `docs/adr/0004-...md`: status line now says the checking method is superseded by ADR 0005 (the
+  decision itself still stands).
+- `docs/agent/tasks/E-sim-bench.md`: this task, added with the human's permission.
+
+**What to do**
+Goal: get from 34 failures to 0 and see why each change was needed.
+
+1. Read `progress/triage/INDEX.md` first. Why: it holds the two causes this task fixes.
+2. Reproduce a false alarm from the old checker: `python tools/soak.py --seed 70` on the parent
+   commit printed `client: in_flight 10794 over limit 9600 (cwnd 8400, ceiling 0, pto 0)`. The
+   excess is two 1200-byte probe packets that were still unacked after an ACK reset `pto_count`.
+3. Change the check to the send gate: for each batch a connection builds, keep
+   `cwnd`, `bytes_in_flight` before the call and the number of packets built, then require
+   `added <= max(0, cwnd - in_flight_before) + (2400 if a PTO asked for probes) + 8 * packets`.
+   Why: this is spec 03 section 3 step 5 (the `can_send` rule), and the probe exception is counted
+   exactly once, when it happens.
+4. Set `idle_timeout=300.0` when building `Config(...)` in the soak. Why: `tests/sim/test_r3_bulk.py`,
+   `test_r7_blackhole.py` and `test_r8_dup_reorder.py` all use 300 s, because the PTO backoff
+   (spec 03 section 6) can exceed 30 s at 20 % loss.
+5. Make the watchdog backoff-aware: budget = `max(60, 2 * (5 * smoothed_rtt + 0.025) * 2**pto_count)`
+   and fail only when no byte was delivered and no datagram moved for longer than that. Why: seed
+   229 was legitimately silent for 74.9 s waiting for a 64x backed-off PTO.
+6. Run the checks:
+   ```
+   pytest tests/sim/test_soak_tool.py -q
+   python scripts/agentkit.py run --timeout 3600 -- python tools/soak.py --seeds 1000
+   make check
+   ```
+   Expected: `18 passed`; `0 failures out of 1000` (about 6-7 minutes); all checks green with
+   `535 passed`.
+7. Prove the gate still bites: remove `TWO_PROBES` from the `allowed` line in `gate_violation` and
+   run 5 seeds - expected `FAIL seed=4 reason=client: sent 2416 bytes with a probe ...` and exit 1.
+
+---

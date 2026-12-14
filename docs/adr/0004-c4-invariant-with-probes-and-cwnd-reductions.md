@@ -2,7 +2,7 @@
 
 - Date: 2026-12-14
 - Author: role E (blocked task E-W5-01), decision made by role A / project lead
-- Status: accepted
+- Status: accepted (checking method superseded by ADR 0005)
 
 ## Context
 `docs/spec/03-algorithms.md` section 7 states the C4 invariant as

@@ -1,11 +1,11 @@
-# Progress report (generated 2026-12-14 10:00:29 - do not edit by hand)
+# Progress report (generated 2026-12-14 10:08:03 - do not edit by hand)
 
-**Overall: 79 / 114 required tasks done (69 %)**
+**Overall: 80 / 114 required tasks done (70 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
 | A | 27 | 0 | 0 | 8 |
-| B | 13 | 0 | 0 | 4 |
+| B | 14 | 0 | 0 | 3 |
 | C | 11 | 0 | 0 | 6 |
 | D | 10 | 0 | 0 | 4 |
 | E | 18 | 0 | 0 | 13 |
@@ -18,12 +18,13 @@
 
 ## Next ready task per role
 - A: nothing ready
-- B: B-W5-01 - Overlapping retransmits, FIN reordering, zero-length FIN
+- B: nothing ready
 - C: C-W5-01 - R5 tail loss and PTO timing
 - D: D-W5-01 - R7 blackhole
 - E: E-W5-01 - Soak tool with invariants and watchdog
 
 ## Recently finished
+- B-W5-01 - Overlapping retransmits, FIN reordering, zero-length FIN (2026-12-14 10:08:03)
 - A-W5-02 - Handshake retransmit review (2026-12-14 10:00:29)
 - A-W5-01 - Close during loss and packets after close (2026-12-14 09:52:28)
 - A-W4-99 - Gate G4 (2026-12-14 09:30:49)
@@ -38,4 +39,3 @@
 - A-W4-02 - Fix integration bugs found by G3 and week 4 (2026-12-09 17:13:07)
 - A-W4-01 - Gate sending on the congestion window (2026-12-09 17:09:16)
 - C-W4-02 - Connect NewReno to Recovery (2026-12-09 17:05:46)
-- C-W4-01 - NewReno class (2026-12-09 16:42:54)

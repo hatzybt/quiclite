@@ -2758,3 +2758,31 @@ python scripts/agentkit.py run -- make check
 4. Why: `_run()` builds a real encrypted client/server pair behind two simulated links. The filters drop the first datagram on the chosen link (`client hello`, `server hello`, or both), and `_FirstDuplicateLink` sends the first ClientHello twice. `Simulation.run_until` stops only when both sides have emitted `HandshakeDone`, so a hang would return False and fail the test. The code repairs a lost ClientHello with the recovery PTO probe (resend CRYPTO), and a duplicate ClientHello makes `Handshake.on_crypto` return the same ServerHello again.
 
 ---
+
+## B-W5-01 - Overlapping retransmits, FIN reordering, zero-length FIN
+_Finished: 2026-12-14 10:08:03_
+
+**Files**
+- tests/unit/streams/test_streams_edge.py: new edge-case tests for overlapping retransmits, reordered FIN, zero-length FIN, duplicate FIN, data past final size, reading after FIN and the send-side zero-length FIN.
+- progress/journal/B-W5-01.md: this journal.
+- progress/status.json, progress/PROGRESS.md, docs/manual/STEPS.md: updated by `agentkit.py done`.
+
+**What to do**
+1. Go to the repository root and check out the task branch:
+```bash
+cd /home/hatzy/Projects/quiclite
+git switch b/B-W5-01
+```
+2. Run the new stream edge tests:
+```bash
+python scripts/agentkit.py run -- pytest tests/unit/streams/test_streams_edge.py -q
+```
+   Expect `7 passed` and exit code 0.
+3. Run the whole project check:
+```bash
+python scripts/agentkit.py run -- make check
+```
+   Expect ruff `All checks passed!`, mypy `Success: no issues found in 22 source files`, `imports ok`, and `475 passed`.
+4. Why: the tests call `RecvStream.on_frame` and `RecvStream.read` directly with hand-chosen offsets. The overlap test delivers `abcde`, reads it, then re-sends `XYdefg` from offset 2; `RecvStream` must ignore bytes before `read_offset` and still merge the new `efg`, so the next read is `(b"efg", False)`. The FIN tests set `final_size` with a frame that arrives early, then fill the gap and check that `fin=True` appears exactly once, at the end. Data past the final size must raise `ProtocolError` before any state changes. The send-side test proves `SendStream.write(b"", fin=True)` produces one empty FIN frame.
+
+---

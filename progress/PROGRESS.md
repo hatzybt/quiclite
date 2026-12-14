@@ -1,13 +1,13 @@
-# Progress report (generated 2026-12-14 14:54:10 - do not edit by hand)
+# Progress report (generated 2026-12-14 15:08:19 - do not edit by hand)
 
-**Overall: 84 / 114 required tasks done (73 %)**
+**Overall: 85 / 114 required tasks done (74 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
 | A | 27 | 0 | 0 | 8 |
 | B | 14 | 0 | 0 | 3 |
 | C | 14 | 0 | 0 | 3 |
-| D | 11 | 0 | 0 | 3 |
+| D | 12 | 0 | 0 | 2 |
 | E | 18 | 0 | 0 | 13 |
 
 ## In progress
@@ -20,10 +20,11 @@
 - A: nothing ready
 - B: nothing ready
 - C: nothing ready
-- D: D-W5-02 - Timer drift and resource cleanup
+- D: nothing ready
 - E: E-W5-01 - Soak tool with invariants and watchdog
 
 ## Recently finished
+- D-W5-02 - Timer drift and resource cleanup (2026-12-14 15:08:19)
 - D-W5-01 - R7 blackhole (2026-12-14 14:54:10)
 - C-W5-03 - R8 duplicates, reordering and spurious loss counting (2026-12-14 14:35:30)
 - C-W5-02 - R4 ACK loss (2026-12-14 10:47:15)
@@ -38,4 +39,3 @@
 - E-W4-01 - TCP baselines (single mux and parallel TLS) (2026-12-10 15:08:22)
 - D-W4-03 - Measure the end-to-end throughput ceiling (2026-12-10 14:58:53)
 - D-W4-02 - Close edge cases in io (2026-12-10 14:50:14)
-- D-W4-01 - R6 handshake loss (2026-12-10 14:44:39)

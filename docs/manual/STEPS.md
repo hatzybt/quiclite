@@ -2973,3 +2973,63 @@ _Finished: 2026-12-14 14:54:10_
 6. Run everything: `make check`. Expected: `513 passed`, ruff and mypy clean.
 
 ---
+
+## D-W5-02 - Timer drift and resource cleanup
+_Finished: 2026-12-14 15:08:19_
+
+**Files**
+- `src/quiclite/io/endpoint.py`: `ConnectionDriver._arm_timer` now clamps a past deadline to "now" (`delay = max(0, deadline - loop.time())`, armed at `now + delay`). Comment added explaining why.
+- `tests/unit/crypto/test_io_resources.py`: new test file (4 tests) - 20 connect/close cycles with `ResourceWarning` as an error, live timer-handle counting, `asyncio.all_tasks()` check, and three clamp tests.
+- `src/quiclite/io/api.py`: **not changed** - the 20-cycle test showed no leaked timer, so no fix was needed there. Adding a cancel that nothing needs would be code nobody asked for.
+
+**What to do**
+Goal: see the leak test pass, and see that a past deadline is cleaned to "now".
+
+1. Start the task (creates the journal and marks it in progress).
+   ```
+   python scripts/agentkit.py start D-W5-02
+   ```
+   Expected: `STARTED D-W5-02. Journal: progress/journal/D-W5-02.md`.
+
+2. Make your branch and get on it.
+   ```
+   git switch -c d/D-W5-02
+   ```
+   Expected: `Switched to a new branch 'd/D-W5-02'`. Why: one task = one branch, so the work can be reviewed alone.
+
+3. Read the two files you may change: `src/quiclite/io/endpoint.py` and `src/quiclite/io/api.py`. `ConnectionDriver` owns the timer; `QuicConnection.close` owns the transport.
+
+4. Write `tests/unit/crypto/test_io_resources.py` with these pieces:
+   - a fake transport (`sendto` only), a fake connection (returns a canned `next_timeout()`), and a fake loop with a clock you control;
+   - `_LiveTimers`: saves `loop.call_at`, then replaces it with a wrapper that records every `TimerHandle` it returns. "Live" = not cancelled;
+   - `_run`: makes a private loop with `asyncio.new_event_loop()`, runs the scenario inside `warnings.catch_warnings()` + `simplefilter("error", ResourceWarning)`, then calls `gc.collect()` - that is the moment a leaked socket would shout;
+   - the 20-cycle test: for each cycle do `serve(("127.0.0.1", 0))`, `connect(server.addr)`, `server.accept()`, then `await client.close()`, `await accepted.close()`, `await server.close()`, `await asyncio.sleep(0.01)` (so `call_soon` callbacks and socket closes finish) and record `len(timers.live())`. Assert every count is 0 and `asyncio.all_tasks() == {current}`;
+   - clamp tests: fake loop with `now=100.0` and a connection whose timeout is `50.0`; after `driver.flush()` the armed handle's `when` must be `100.0`, not `50.0`. A second test with `110.0` must stay `110.0`.
+
+5. Run it - it must FAIL on the clamp test first (the code is still wrong).
+   ```
+   pytest tests/unit/crypto/test_io_resources.py -W error::ResourceWarning -q
+   ```
+   Expected: the clamp test fails with something like `assert 22940.248 >= 22945.248` (the timer was armed in the past). A red test first proves the test can catch the bug.
+
+6. Fix the code in `src/quiclite/io/endpoint.py`, method `_arm_timer`: after reading `deadline`, take `now = self._now()`, then `delay = deadline - now`, then `if delay < 0.0: delay = 0.0`, and arm with `self.loop.call_at(now + delay, self._on_timer)`.
+
+7. Run the tests again.
+   ```
+   python scripts/agentkit.py run -- pytest tests/unit/crypto/test_io_resources.py -W error::ResourceWarning
+   ```
+   Expected: `4 passed`, exit code 0.
+
+8. Run everything (lint, types, import rule, all tests).
+   ```
+   python scripts/agentkit.py run -- make check
+   ```
+   Expected: `All checks passed!`, `Success: no issues found in 22 source files`, `imports ok`, `517 passed`, exit code 0.
+
+9. Fill this journal, then close the task and commit.
+   ```
+   python scripts/agentkit.py done D-W5-02
+   ```
+   Expected: a `DONE D-W5-02` line instead of `NOT DONE:` lines.
+
+---

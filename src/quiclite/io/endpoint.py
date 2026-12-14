@@ -113,7 +113,15 @@ class ConnectionDriver:
         deadline = self.conn.next_timeout()
         if deadline is None:
             return
-        self._timer = self.loop.call_at(deadline, self._on_timer)
+        # A deadline that has already passed must fire now. Scheduling the past
+        # time as-is would leave a handle whose delay is negative: newer loops
+        # fire it at once while older ones raise ValueError, and the drift stays
+        # invisible. Clamping keeps every deadline on the loop.time() clock.
+        now = self._now()
+        delay = deadline - now
+        if delay < 0.0:
+            delay = 0.0
+        self._timer = self.loop.call_at(now + delay, self._on_timer)
 
     def _on_timer(self) -> None:
         self._timer = None

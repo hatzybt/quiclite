@@ -1,4 +1,4 @@
-# Progress report (generated 2026-12-14 15:08:19 - do not edit by hand)
+# Progress report (generated 2026-12-14 15:12:11 - do not edit by hand)
 
 **Overall: 85 / 114 required tasks done (74 %)**
 
@@ -8,20 +8,20 @@
 | B | 14 | 0 | 0 | 3 |
 | C | 14 | 0 | 0 | 3 |
 | D | 12 | 0 | 0 | 2 |
-| E | 18 | 0 | 0 | 13 |
+| E | 18 | 0 | 1 | 12 |
 
 ## In progress
 - none
 
 ## Blocked
-- none
+- E-W5-01 - Soak tool with invariants and watchdog
 
 ## Next ready task per role
 - A: nothing ready
 - B: nothing ready
 - C: nothing ready
 - D: nothing ready
-- E: E-W5-01 - Soak tool with invariants and watchdog
+- E: nothing ready
 
 ## Recently finished
 - D-W5-02 - Timer drift and resource cleanup (2026-12-14 15:08:19)

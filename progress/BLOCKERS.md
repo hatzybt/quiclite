@@ -6,3 +6,4 @@
 - [2026-12-09 16:53:53] **C-W4-02** (Connect NewReno to Recovery): make check fails: real cwnd gate makes 4MB R3/E2 sim transfers exceed 60s; tests are role E files  -> journal: progress/journal/C-W4-02.md
 
 - [2026-12-14 10:27:38] **C-W5-01** (R5 tail loss and PTO timing): R5 tail FIN is never retransmitted; PTO probes are new data/PING only (ADR item 11), so byte-exact completion needs an ADR/spec decision  -> journal: progress/journal/C-W5-01.md
+- [2026-12-14 15:12:11] **E-W5-01** (Soak tool with invariants and watchdog): C4 invariant in docs/spec/03-algorithms.md section 7 (bytes_in_flight <= cwnd + 1200 always) is violated in 10 of 20 soak seeds at the task's mandatory 10-20% loss because section 3.5 lets probes pass cwnd and section 7 halves cwnd without recalling in-flight packets; need role A to amend the C4 wording (options in journal section 5)  -> journal: progress/journal/E-W5-01.md

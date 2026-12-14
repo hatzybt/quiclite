@@ -2818,3 +2818,31 @@ python scripts/agentkit.py run -- make check
 5. Read `docs/adr/0003-pto-probes-retransmit-the-oldest-unacked-data-or-f.md` for why the probe policy changed and which files it touches.
 
 ---
+
+## C-W5-02 - R4 ACK loss
+_Finished: 2026-12-14 10:47:15_
+
+**Files**
+- tests/sim/test_r4_ack_loss.py: new R4 simulator test (4 streams x 100 KB, 20 seeds, 30 % ACK-only datagram loss on both links).
+- progress/journal/C-W5-02.md: this journal.
+- progress/status.json, progress/PROGRESS.md, docs/manual/STEPS.md: updated by `agentkit.py done`.
+
+**What to do**
+1. Go to the repository root and check out the task branch:
+```bash
+cd /home/hatzy/Projects/quiclite
+git switch c/C-W5-02
+```
+2. Run the R4 ACK-loss test:
+```bash
+python scripts/agentkit.py run -- pytest tests/sim/test_r4_ack_loss.py -q
+```
+   Expect `20 passed` and exit code 0.
+3. Run the whole project check:
+```bash
+python scripts/agentkit.py run -- make check
+```
+   Expect ruff `All checks passed!`, mypy `Success: no issues found in 22 source files`, `imports ok`, and `496 passed`.
+4. Why: `_ack_only_dropper()` decodes each plaintext datagram, keeps it if any frame is not an `AckFrame`/`PaddingFrame`, and otherwise drops it with probability 0.3 using a seeded RNG. `_transfer()` opens 4 streams on a real encrypted-free `Connection` pair behind two `SimLink`s, sends 100 KB per stream with `fin=True`, and runs until all four FINs arrive. The assertion then compares every delivered byte with the seeded payload and checks the 60 s budget.
+
+---

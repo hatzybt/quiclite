@@ -303,6 +303,16 @@ Steps:
 2. Fix connection.py if needed (probe = resend unacked CRYPTO while the handshake is incomplete; a duplicate ClientHello makes the server resend the ServerHello).
 Done when: `python scripts/agentkit.py run -- pytest tests/sim/test_connection_handshake_retx.py` exits 0 and `python scripts/agentkit.py run -- make check` exits 0.
 
+### A-W5-80 - Oversized probe packets and CRYPTO after the handshake
+Depends on: A-W5-02, E-W5-03
+Files: src/quiclite/core/connection.py, tests/unit/test_connection_pair.py, docs/spec/03-algorithms.md, docs/adr/0006-*.md
+Read: progress/triage/INDEX.md, docs/adr/0005-*.md
+Steps:
+1. Fix the oversized datagram: `StreamManager.oldest_unacked(max_bytes)` limits the STREAM payload but not the frame header, so a PTO tail probe produced 1208-byte datagrams with `max_datagram_size = 1200` (soak seed 4, t=17.0 s, pn 431; `progress/triage/seed-4.md`). Trim the re-sent range in `Connection._probe_frames` so the ENCODED frame fits the packet budget, and never claim FIN on a trimmed range. Add a regression test that no datagram exceeds `max_datagram_size`.
+2. Fix CRYPTO after the handshake: `_route_lost` re-queues lost CRYPTO frames and `_handle_frame` accepts them even when the handshake is complete, so a client kept sending `['CRYPTO']` HANDSHAKE packets past the send gate (soak seed 56, pn 19, t=3.3 s). Clear `crypto_queue` on handshake completion, stop re-queueing lost CRYPTO after it, ignore received CRYPTO after it, and keep CRYPTO inside the packet budget (spec 03 section 3 step 3c).
+3. Update `docs/spec/03-algorithms.md` section 3 steps 3a and 3c to match, and write `docs/adr/0006-*.md`.
+Done when: `python scripts/agentkit.py run -- pytest tests/unit/test_connection_pair.py` exits 0 and `python scripts/agentkit.py run -- make check` exits 0.
+
 ### A-W5-99 - Gate G5
 Depends on: ALL-WEEK-5
 Files: progress/gates/G5.md

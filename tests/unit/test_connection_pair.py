@@ -9,7 +9,13 @@ from __future__ import annotations
 import random
 
 from quiclite.core.connection import Connection
-from quiclite.core.interfaces import Config, Event, HandshakeDone, StreamData
+from quiclite.core.interfaces import (
+    Config,
+    Event,
+    HandshakeDone,
+    SentPacket,
+    StreamData,
+)
 from quiclite.wire.frames import (
     AckFrame,
     CryptoFrame,
@@ -18,6 +24,7 @@ from quiclite.wire.frames import (
     StreamFrame,
     decode_frames,
     encode_frames,
+    encoded_size,
     is_ack_eliciting,
 )
 from quiclite.wire.header import (
@@ -269,3 +276,95 @@ def test_probe_repeats_waiting_stream_data_before_a_ping() -> None:
     assert PingFrame() not in first
     assert PingFrame() in second  # the data is already in flight, so the second probe pings
     assert client.recovery.probe_needed is False
+
+
+# ------------------------------------- A-W5-80: packet size and CRYPTO after the handshake
+
+
+def _handshake_done_pair() -> tuple[Connection, Connection, float]:
+    client, server = _pair()
+    _, _, now = _run_until_handshake(client, server)
+    return client, server, now
+
+
+def test_a_tail_probe_never_exceeds_the_max_datagram_size() -> None:
+    """ADR 0006: the STREAM frame header counts too, so a repeated range must be trimmed.
+
+    With every byte already sent and nothing acknowledged, the probe repeats an old range.
+    Before the fix the payload filled the whole budget and the frame header went on top, so the
+    datagram was ``max_datagram_size + 5`` bytes (measured 1208 bytes for a large offset).
+    """
+    client, _, now = _handshake_done_pair()
+    stream_id = client.open_stream()
+    client.send(stream_id, bytes(9_000), fin=True)  # fits the initial 12 000-byte window
+
+    datagrams = client.datagrams_to_send(now + STEP)
+    assert datagrams
+    assert all(len(datagram) <= client.config.max_datagram_size for datagram in datagrams)
+    assert client.datagrams_to_send(now + 2 * STEP) == []  # everything left is in flight
+
+    client.recovery.probe_needed = True
+    probes = client.datagrams_to_send(now + 3 * STEP)
+
+    assert len(probes) == 2
+    for datagram in probes:
+        assert len(datagram) <= client.config.max_datagram_size
+    repeated = [frame for frame in _frames_of(probes) if isinstance(frame, StreamFrame)]
+    assert repeated, "a tail probe repeats the oldest unacked range"
+    assert all(frame.fin is False for frame in repeated)
+
+
+def test_the_probe_trim_counts_the_stream_frame_header() -> None:
+    """A range that fits the budget but not with its header is trimmed, never FIN."""
+    frame = StreamFrame(0, 374_382, bytes(1167), fin=True)  # encodes to 1175 bytes
+
+    trimmed = Connection._fit_stream_frame(frame, 1167)
+
+    assert trimmed is not None
+    assert encoded_size(trimmed) <= 1167
+    assert len(trimmed.data) < len(frame.data)
+    assert trimmed.fin is False
+    assert trimmed.offset == frame.offset
+
+
+def test_a_stale_queued_crypto_frame_is_not_sent_after_the_handshake() -> None:
+    """ADR 0006: CRYPTO is only sent while the handshake is incomplete."""
+    client, _, now = _handshake_done_pair()
+    client.crypto_queue.append(CryptoFrame(0, bytes([CLIENT_HELLO_FIRST_BYTE]) + bytes(32)))
+
+    for datagram in client.datagrams_to_send(now + STEP):
+        header, body = decode_packet(datagram)
+        assert header.flags != FLAG_HANDSHAKE
+        assert not [f for f in decode_frames(body) if isinstance(f, CryptoFrame)]
+
+
+def test_no_crypto_packet_is_sent_after_the_handshake_is_done() -> None:
+    """A repeated ServerHello must not queue new CRYPTO once the keys are installed."""
+    client, _, now = _handshake_done_pair()
+    assert client.crypto_queue == []
+
+    repeated_hello = CryptoFrame(0, bytes([SERVER_HELLO_FIRST_BYTE]) + bytes(32))
+    packet = _plain_packet([repeated_hello], pn=999, cid=client.cid, flags=FLAG_HANDSHAKE)
+    client.receive_datagram(packet, now + STEP)
+
+    assert client.crypto_queue == []
+    for datagram in client.datagrams_to_send(now + 2 * STEP):
+        header, body = decode_packet(datagram)
+        assert header.flags != FLAG_HANDSHAKE
+        assert not [f for f in decode_frames(body) if isinstance(f, CryptoFrame)]
+
+
+def test_a_lost_crypto_frame_is_not_requeued_after_the_handshake() -> None:
+    """ADR 0006: a late loss report for a handshake packet must not restart CRYPTO traffic."""
+    client, _, _ = _handshake_done_pair()
+    lost = SentPacket(
+        pn=0,
+        time_sent=0.0,
+        size=1200,
+        ack_eliciting=True,
+        frames=[CryptoFrame(0, bytes([CLIENT_HELLO_FIRST_BYTE]) + bytes(32))],
+    )
+
+    client._route_lost([lost])
+
+    assert client.crypto_queue == []

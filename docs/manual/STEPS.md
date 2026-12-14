@@ -3239,3 +3239,56 @@ Goal: get from 34 failures to 0 and see why each change was needed.
    run 5 seeds - expected `FAIL seed=4 reason=client: sent 2416 bytes with a probe ...` and exit 1.
 
 ---
+
+## A-W5-80 - Oversized probe packets and CRYPTO after the handshake
+_Finished: 2026-12-14 17:13:59_
+
+**Files**
+- `src/quiclite/core/connection.py`: new `_fit_stream_frame()` trims a repeated stream range so its
+  encoded size fits the packet budget (never FIN on a trimmed range); `_probe_frames()` uses it;
+  `_maybe_handshake_done()` clears `crypto_queue`; `_route_lost()` no longer re-queues CRYPTO after
+  completion; `_handle_frame()` ignores CRYPTO after completion; send-loop step 3c only emits queued
+  CRYPTO while the handshake is incomplete and only frames that fit the remaining budget. Import of
+  `varint_size` added.
+- `tests/unit/test_connection_pair.py`: 5 new tests - tail probe never exceeds
+  `max_datagram_size`, `_fit_stream_frame` counts the header and drops FIN, a stale queued CRYPTO
+  frame is not sent, a repeated ServerHello queues nothing, a lost CRYPTO frame is not re-queued.
+- `docs/spec/03-algorithms.md`: section 3 steps 3a, 3c and 3e now state the encoded-size budget,
+  the handshake-only CRYPTO rules, and the trimmed tail probe.
+- `docs/adr/0006-datagram-size-and-crypto-after-handshake.md`: new ADR (accepted) with the evidence
+  and the follow-up for role E (its two temporary tolerances can now be removed).
+
+**What to do**
+Goal: see both bugs, fix them, and prove the fix.
+
+1. Reproduce the oversized datagram without any simulator: build a client and server
+   `Connection(encrypt=False)`, shake hands (`HandshakeDone` on both), open one stream, `send(...)`
+   ~9000 bytes with `fin=True`, call `client.datagrams_to_send` until it returns `[]` (everything is
+   then in flight but unacknowledged), set `client.recovery.probe_needed = True` and send again.
+   On the old code the two probe datagrams are 1205-1208 bytes; print `len(datagram)` and compare
+   with `client.config.max_datagram_size` (1200).
+2. Understand why: a STREAM frame is `type + varint(stream_id) + varint(offset) +
+   varint(length) + data`. `StreamManager.oldest_unacked(max_bytes)` limits only `data`, so the
+   header (5-16 bytes) is added on top of a budget that was already full.
+3. Fix it: add `Connection._fit_stream_frame(frame, max_bytes)` that subtracts
+   `1 + varint_size(sid) + varint_size(offset) + varint_size(len(data))` and truncates the payload
+   (FIN only if the whole range was returned), and use it in `_probe_frames`. Fall back to a PING
+   when nothing fits.
+4. Reproduce the CRYPTO bug: run `python tools/soak.py --seed 56` on the old code with a qlog, or
+   simply call `client._route_lost([SentPacket(0, 0.0, 1200, True, [CryptoFrame(0, hello)])])` after
+   the handshake and observe `client.crypto_queue` grow, then `datagrams_to_send` emit a HANDSHAKE
+   packet with a CRYPTO frame while the congestion window is closed.
+5. Fix it: clear `crypto_queue` in `_maybe_handshake_done`, skip CRYPTO in `_route_lost` and in
+   `_handle_frame` once `_handshake_done_emitted` is set, and only emit queued CRYPTO that fits the
+   budget while the handshake is incomplete (spec 03 section 3 step 3c, now updated).
+6. Check everything:
+   ```
+   pytest tests/unit/test_connection_pair.py -q
+   python tools/soak.py --seed 4 && python tools/soak.py --seed 56
+   python tools/soak.py --seeds 1000
+   make check
+   ```
+   Expected: `14 passed`; `0 failures out of 1` twice; `0 failures out of 1000`; all green with
+   `540 passed`.
+
+---

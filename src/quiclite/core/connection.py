@@ -49,6 +49,7 @@ from quiclite.wire.header import (
     encode_header,
     encode_packet,
 )
+from quiclite.wire.varint import varint_size
 
 _MAX_PACKETS_PER_CALL = 20
 
@@ -137,6 +138,7 @@ class Connection:
         if not (client_ready or server_ready):
             return
         self._handshake_done_emitted = True
+        self.crypto_queue.clear()  # nothing can require handshake bytes after this point (ADR 0006)
         self.events.append(HandshakeDone())
         if self.handshake.keys is not None and not self._key_installed_logged:
             self._key_installed_logged = True
@@ -207,7 +209,10 @@ class Connection:
             self._sync_recovery_stats()
             self._emit_metrics(now)
         elif isinstance(frame, CryptoFrame):
-            self.crypto_queue.extend(self.handshake.on_crypto(frame))
+            # After the handshake completes, CRYPTO carries nothing useful: ignoring it keeps a
+            # repeated (or injected) ClientHello from queueing new CRYPTO packets (ADR 0006).
+            if not self._handshake_done_emitted:
+                self.crypto_queue.extend(self.handshake.on_crypto(frame))
         elif isinstance(frame, PingFrame):
             # PING is ack-eliciting; the counter is handy for the week-1 exchange.
             self.stats["pings_received"] += 1
@@ -220,7 +225,7 @@ class Connection:
         for packet in lost:
             self.streams.on_frames_lost(packet.frames)
             for lost_frame in packet.frames:
-                if isinstance(lost_frame, CryptoFrame):
+                if isinstance(lost_frame, CryptoFrame) and not self._handshake_done_emitted:
                     self.crypto_queue.append(lost_frame)
 
     def receive_datagram(self, data: bytes, now: float) -> None:
@@ -335,11 +340,19 @@ class Connection:
                     frames.append(ack)
                     self.ack_tracker.on_ack_sent()
 
-            if self.crypto_queue:
-                # 3c. Queued CRYPTO goes out in a plaintext HANDSHAKE packet.
-                frames.extend(self.crypto_queue)
-                self.crypto_queue.clear()
-                flags = FLAG_HANDSHAKE
+            if self.crypto_queue and not self._handshake_done_emitted:
+                # 3c. Queued CRYPTO goes out in a plaintext HANDSHAKE packet, inside the budget.
+                room = self._budget_left(frames, FLAG_HANDSHAKE)
+                pending, self.crypto_queue = self.crypto_queue, []
+                for crypto_frame in pending:
+                    size = encoded_size(crypto_frame)
+                    if size > room:
+                        self.crypto_queue.append(crypto_frame)  # stays queued for the next packet
+                        continue
+                    frames.append(crypto_frame)
+                    room -= size
+                if any(isinstance(frame, CryptoFrame) for frame in frames):
+                    flags = FLAG_HANDSHAKE
             elif self.handshake.keys is not None and (
                 self.recovery.can_send(self.config.max_datagram_size) or probes_left > 0
             ):
@@ -388,8 +401,35 @@ class Connection:
         # a tail loss. This is a probe, not a loss: the original packet stays in flight.
         oldest = self.streams.oldest_unacked(max_bytes)
         if oldest is not None:
-            return [oldest]
+            trimmed = self._fit_stream_frame(oldest, max_bytes)
+            if trimmed is not None:
+                return [trimmed]
         return [PingFrame()]
+
+    @staticmethod
+    def _fit_stream_frame(frame: StreamFrame, max_bytes: int) -> StreamFrame | None:
+        """Trim a re-sent range so its ENCODED size fits the packet budget (ADR 0006).
+
+        ``StreamManager.oldest_unacked`` limits the payload, not the STREAM frame header
+        (type + stream id + offset + length varints), so a full-size range used to make the
+        datagram 8 bytes longer than ``max_datagram_size`` (soak seed 4: 1208-byte packets).
+        A trimmed range never carries FIN: the FIN belongs with the last byte only.
+        """
+        overhead = (
+            1
+            + varint_size(frame.stream_id)
+            + varint_size(frame.offset)
+            + varint_size(len(frame.data))
+        )
+        room = max_bytes - overhead
+        if room <= 0:
+            return None
+        if len(frame.data) <= room:
+            return frame
+        data = frame.data[:room]
+        if not data:
+            return None
+        return StreamFrame(frame.stream_id, frame.offset, data, False)
 
     def next_timeout(self) -> float | None:
         """Earliest of the recovery and idle deadlines, or None when closed (spec 03 s8)."""

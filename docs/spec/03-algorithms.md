@@ -21,11 +21,19 @@ Plain rules, no tricks. If something here is unclear, do NOT guess: follow docs/
 ## 3. Connection: sending (owner A) - `datagrams_to_send(now)`
 1. If a close is pending: emit ONE packet with a `CloseFrame` (sealed if keys are installed, plain ONE_RTT/HANDSHAKE otherwise), mark the connection closed, return it.
 2. Otherwise loop (at most 20 packets per call):
-   a. `frames = []`. `budget = 1200 - 17 - (16 if the packet will be sealed else 0)`.
+   a. `frames = []`. `budget = 1200 - 17 - (16 if the packet will be sealed else 0)`. Every
+      frame added below counts against this budget with its ENCODED size, header included: no
+      datagram may exceed `config.max_datagram_size` (ADR 0006).
    b. Add an `AckFrame` if `ack_tracker.should_send_ack()` (then `on_ack_sent()`).
-   c. If CRYPTO frames are queued, add them; this packet uses flags HANDSHAKE (plaintext).
+   c. If CRYPTO frames are queued AND the handshake is not complete, add those that fit the
+      remaining budget; this packet uses flags HANDSHAKE (plaintext). CRYPTO is never queued,
+      re-queued from a loss report, or answered after the handshake completes; completion
+      clears the queue (ADR 0006).
    d. Else, if the handshake is complete and (`recovery.can_send(1200)` or `recovery.probe_needed`): add `streams.pop_frames(budget_left)`.
-   e. If `probe_needed` and no ack-eliciting frame was added: add the probe content (ADR-0001 item 11). Send two probe packets, then clear `probe_needed`.
+   e. If `probe_needed` and no ack-eliciting frame was added: add the probe content (ADR-0001 item 11):
+      unacked CRYPTO while the handshake is incomplete, else new stream data, else the oldest
+      unacked stream range TRIMMED so its encoded frame fits the budget (never FIN on a trimmed
+      range), else a PING. Send two probe packets, then clear `probe_needed`.
    f. If `frames` is empty: stop the loop.
    g. Encode frames; seal when flags are ONE_RTT and `config.encrypt`; build header with the next pn; pn += 1.
    h. If the packet has an ack-eliciting frame: `recovery.on_packet_sent(pn, now, len(datagram), True, frames)`. ACK-only packets are NOT tracked.

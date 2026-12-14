@@ -1,10 +1,10 @@
-# Progress report (generated 2026-12-14 16:58:59 - do not edit by hand)
+# Progress report (generated 2026-12-14 17:13:59 - do not edit by hand)
 
-**Overall: 89 / 115 required tasks done (77 %)**
+**Overall: 90 / 116 required tasks done (77 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
-| A | 27 | 0 | 0 | 8 |
+| A | 28 | 0 | 0 | 8 |
 | B | 14 | 0 | 0 | 3 |
 | C | 14 | 0 | 0 | 3 |
 | D | 12 | 0 | 0 | 2 |
@@ -24,6 +24,7 @@
 - E: nothing ready
 
 ## Recently finished
+- A-W5-80 - Oversized probe packets and CRYPTO after the handshake (2026-12-14 17:13:59)
 - E-W5-80 - Soak fixes from the E-W5-03 triage (2026-12-14 16:58:59)
 - E-W5-03 - Run the 1,000-seed soak and triage failures (2026-12-14 16:20:46)
 - E-W5-02 - Nightly CI soak (2026-12-14 15:27:28)
@@ -38,4 +39,3 @@
 - A-W5-01 - Close during loss and packets after close (2026-12-14 09:52:28)
 - A-W4-99 - Gate G4 (2026-12-14 09:30:49)
 - E-W4-04 - First benchmark run and the C3 plot (human steps inside) (2026-12-11 10:03:57)
-- E-W4-03 - Simulator bandwidth limit and the C4 invariant (2026-12-10 16:26:49)

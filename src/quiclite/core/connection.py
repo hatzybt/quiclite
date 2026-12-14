@@ -204,6 +204,7 @@ class Connection:
             for packet in result.acked:
                 self.streams.on_frames_acked(packet.frames)
             self._route_lost(result.lost)
+            self._sync_recovery_stats()
             self._emit_metrics(now)
         elif isinstance(frame, CryptoFrame):
             self.crypto_queue.extend(self.handshake.on_crypto(frame))
@@ -409,7 +410,16 @@ class Connection:
             self._emit_close(ERR_IDLE_TIMEOUT, "idle timeout", now)
             return
         self._route_lost(self.recovery.on_timeout(now))
+        self._sync_recovery_stats()
         self._emit_metrics(now)
+
+    def _sync_recovery_stats(self) -> None:
+        """Copy the recovery counters specs ask for into ``stats`` (spec 03 section 9).
+
+        Losses are declared in two places only - an incoming ACK and the recovery timer -
+        so those two callers refresh ``spurious_losses`` after talking to Recovery.
+        """
+        self.stats["spurious_losses"] = self.recovery.spurious_losses
 
     def next_event(self) -> Event | None:
         """Return the oldest queued event, or None when the queue is empty."""

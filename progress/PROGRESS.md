@@ -1,12 +1,12 @@
-# Progress report (generated 2026-12-14 10:47:15 - do not edit by hand)
+# Progress report (generated 2026-12-14 14:35:30 - do not edit by hand)
 
-**Overall: 82 / 114 required tasks done (71 %)**
+**Overall: 83 / 114 required tasks done (72 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
 | A | 27 | 0 | 0 | 8 |
 | B | 14 | 0 | 0 | 3 |
-| C | 13 | 0 | 0 | 4 |
+| C | 14 | 0 | 0 | 3 |
 | D | 10 | 0 | 0 | 4 |
 | E | 18 | 0 | 0 | 13 |
 
@@ -19,11 +19,12 @@
 ## Next ready task per role
 - A: nothing ready
 - B: nothing ready
-- C: C-W5-03 - R8 duplicates, reordering and spurious loss counting
+- C: nothing ready
 - D: D-W5-01 - R7 blackhole
 - E: E-W5-01 - Soak tool with invariants and watchdog
 
 ## Recently finished
+- C-W5-03 - R8 duplicates, reordering and spurious loss counting (2026-12-14 14:35:30)
 - C-W5-02 - R4 ACK loss (2026-12-14 10:47:15)
 - C-W5-01 - R5 tail loss and PTO timing (2026-12-14 10:42:02)
 - B-W5-01 - Overlapping retransmits, FIN reordering, zero-length FIN (2026-12-14 10:08:03)
@@ -38,4 +39,3 @@
 - D-W4-02 - Close edge cases in io (2026-12-10 14:50:14)
 - D-W4-01 - R6 handshake loss (2026-12-10 14:44:39)
 - C-W4-03 - Tests C1 and C2 (2026-12-10 14:39:20)
-- A-W4-02 - Fix integration bugs found by G3 and week 4 (2026-12-09 17:13:07)

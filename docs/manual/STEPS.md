@@ -2846,3 +2846,68 @@ python scripts/agentkit.py run -- make check
 4. Why: `_ack_only_dropper()` decodes each plaintext datagram, keeps it if any frame is not an `AckFrame`/`PaddingFrame`, and otherwise drops it with probability 0.3 using a seeded RNG. `_transfer()` opens 4 streams on a real encrypted-free `Connection` pair behind two `SimLink`s, sends 100 KB per stream with `fin=True`, and runs until all four FINs arrive. The assertion then compares every delivered byte with the seeded payload and checks the 60 s budget.
 
 ---
+
+## C-W5-03 - R8 duplicates, reordering and spurious loss counting
+_Finished: 2026-12-14 14:35:30_
+
+**Files**
+- src/quiclite/core/recovery/loss.py: new `MAX_LOST_PNS = 10_000`, new attributes
+  `Recovery.spurious_losses` (int) and `Recovery.lost_pns` (deque with maxlen 10,000);
+  `detect_lost` appends the pns it declares lost; new `_count_spurious(ack)` runs at the
+  top of `on_ack_received` (before the early return) and adds one per already-lost pn an
+  ACK range covers, removing that pn so a duplicated ACK cannot count twice.
+- tests/sim/test_r8_dup_reorder.py: new file, 4 tests over 6 seeds. `DeepReorderLink`
+  (a `SimLink` subclass) holds each block of 5 datagrams and delivers the block backwards,
+  so a packet arrives up to 4 positions late; both directions duplicate 2 % of packets.
+
+**What to do**
+1. Read `docs/spec/03-algorithms.md` section 6 step 8 and `docs/spec/04-test-catalog.md`
+   row R8. Why: they say exactly what to count (an ACK that covers an already lost pn, plus
+   keeping the last 10,000 lost pns) and what the test must prove.
+2. Open `src/quiclite/core/recovery/loss.py` and add the bookkeeping:
+   ```python
+   from collections import deque
+   MAX_LOST_PNS = 10_000
+
+   # in Recovery.__init__
+   self.spurious_losses = 0
+   self.lost_pns = deque(maxlen=MAX_LOST_PNS)
+   ```
+   Call `self._count_spurious(ack)` as the FIRST line of `on_ack_received`, and in
+   `detect_lost` do `self.lost_pns.extend(pkt.pn for pkt in lost)` before returning.
+   Why: the spurious ACK usually acks nothing that is still stored (the packet was already
+   removed as lost), so the check has to happen before the `if not acked: return` shortcut.
+3. Write the helper in the same file:
+   ```python
+   def _count_spurious(self, ack: AckFrame) -> None:
+       still_lost: deque[int] = deque(maxlen=MAX_LOST_PNS)
+       for pn in self.lost_pns:
+           if any(start <= pn <= end for start, end in ack.ranges):
+               self.spurious_losses += 1
+           else:
+               still_lost.append(pn)
+       self.lost_pns = still_lost
+   ```
+   Why: a pn leaves the list once an ACK covers it, so a duplicated ACK is counted once.
+4. Run the recovery unit tests to be sure nothing else broke:
+   ```
+   pytest tests/unit/recovery -q
+   ```
+   Expected: `45 passed` (the counter only adds new state).
+5. Write `tests/sim/test_r8_dup_reorder.py`. The key trick is `DeepReorderLink`: it buffers
+   datagrams and, once a block of 5 is full (or a `depth * delay` timer fires at the end of
+   a burst), it schedules them in REVERSE order, one per `delay/len(block)` slot, and adds a
+   second copy for 2 % of them. Why: normal `SimLink(reorder=...)` only delays a packet by
+   `3 * delay`, which is not guaranteed to be deeper than the 3-packet loss threshold;
+   reversing a block of 5 is always 4 positions deep. Build both connections with
+   `_TimerNudge` (from `tools/sim/scenario.py`) exactly like `tests/sim/test_r4_ack_loss.py`.
+6. Run the new test:
+   ```
+   pytest tests/sim/test_r8_dup_reorder.py -q
+   ```
+   Expected: `8 passed, 1 xfailed` in well under a second. If you want to see the numbers,
+   print `client.conn.recovery.spurious_losses` per seed - you should get 20 to 36, and the
+   server's `stats["duplicates"]` should be 2 to 5.
+7. Run everything: `make check`. Expected: ruff and mypy clean, `504 passed, 1 xfailed`.
+
+---

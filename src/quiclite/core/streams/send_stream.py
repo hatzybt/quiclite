@@ -130,3 +130,25 @@ class SendStream:
             and self._acked[0][0] == 0
             and self._acked[0][1] >= self._final_size
         )
+
+    def oldest_unacked(self, max_len: int) -> tuple[int, bytes, bool] | None:
+        """Return the lowest unacked range (ADR-0003), without changing send state.
+
+        PTO probes use this for tail loss: the original packet stays in flight, so
+        this only reads the acked/pending bookkeeping. A pending FIN after every
+        byte is acked comes back as an empty frame at ``final_size``.
+        """
+        if max_len <= 0 or self._final_size is None:
+            return None
+        position = 0
+        for start, end in self._acked:
+            if start > position:
+                break
+            position = max(position, end)
+        if position < self._final_size:
+            end = min(self._final_size, position + max_len)
+            fin = end == self._final_size and not self._fin_acked
+            return (position, bytes(self._data[position:end]), fin)
+        if not self._fin_acked:
+            return (self._final_size, b"", True)
+        return None

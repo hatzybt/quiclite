@@ -2786,3 +2786,35 @@ python scripts/agentkit.py run -- make check
 4. Why: the tests call `RecvStream.on_frame` and `RecvStream.read` directly with hand-chosen offsets. The overlap test delivers `abcde`, reads it, then re-sends `XYdefg` from offset 2; `RecvStream` must ignore bytes before `read_offset` and still merge the new `efg`, so the next read is `(b"efg", False)`. The FIN tests set `final_size` with a frame that arrives early, then fill the gap and check that `fin=True` appears exactly once, at the end. Data past the final size must raise `ProtocolError` before any state changes. The send-side test proves `SendStream.write(b"", fin=True)` produces one empty FIN frame.
 
 ---
+
+## C-W5-01 - R5 tail loss and PTO timing
+_Finished: 2026-12-14 10:42:02_
+
+**Files**
+- tests/sim/test_r5_tail_loss.py: new R5 simulator test (20 KB transfer, drop the first FIN packet, check PTO interval and x2/x4/x8 backoff, then require byte-exact completion).
+- src/quiclite/core/streams/send_stream.py: added read-only `oldest_unacked(max_len)` so a probe can repeat the lowest unacked range or FIN.
+- src/quiclite/core/streams/manager.py: added `oldest_unacked(max_bytes)` to pick the lowest offset across streams for the probe.
+- src/quiclite/core/connection.py: `_probe_frames()` now falls back to the oldest unacked STREAM frame before PING (ADR-0003, human-approved scope expansion).
+- docs/adr/0003-pto-probes-retransmit-the-oldest-unacked-data-or-f.md: the decision record for option A.
+- `src/quiclite/core/recovery/loss.py`: unchanged; its PTO arithmetic and backoff were already correct.
+
+**What to do**
+1. Go to the repository root and check out the task branch:
+```bash
+cd /home/hatzy/Projects/quiclite
+git switch c/C-W5-01
+```
+2. Run the R5 test:
+```bash
+python scripts/agentkit.py run -- pytest tests/sim/test_r5_tail_loss.py -q
+```
+   Expect `1 passed` and exit code 0.
+3. Run the whole project check:
+```bash
+python scripts/agentkit.py run -- make check
+```
+   Expect ruff `All checks passed!`, mypy `Success: no issues found in 22 source files`, `imports ok`, and `476 passed`.
+4. Why: the test finishes the handshake, sends 20,000 bytes with `fin=True`, and installs a link filter that drops the first FIN packet plus later client datagrams. It then checks `client.conn.recovery.next_timeout()` against `last_send + srtt + max(4*rttvar, 1 ms) + max_ack_delay` and lets three PTOs fire, doubling the interval each time. After reopening the link, `Connection._probe_frames()` falls back to `StreamManager.oldest_unacked()` (ADR-0003), so the probe repeats the chunk ending at `final_size` with `fin=True`; the server delivers 20,000 bytes and reports `fin=True`.
+5. Read `docs/adr/0003-pto-probes-retransmit-the-oldest-unacked-data-or-f.md` for why the probe policy changed and which files it touches.
+
+---

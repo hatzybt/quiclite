@@ -199,6 +199,22 @@ class StreamManager:
                 ready.append((stream_id, data, fin))
         return ready
 
+    def oldest_unacked(self, max_bytes: int) -> StreamFrame | None:
+        """Lowest unacked STREAM range across all streams, for a PTO tail probe.
+
+        ADR-0003: this reads send state only; it never removes the range from the
+        send queue, so the original packet stays in flight alongside the probe.
+        """
+        best: tuple[int, StreamFrame] | None = None
+        for stream_id in sorted(self._streams):
+            found = self._streams[stream_id].send.oldest_unacked(max_bytes)
+            if found is None:
+                continue
+            offset, data, fin = found
+            if best is None or offset < best[0]:
+                best = (offset, StreamFrame(stream_id, offset, data, fin))
+        return None if best is None else best[1]
+
     def on_frames_acked(self, frames: Sequence[Frame]) -> None:
         """Ignore frames that are not StreamFrame."""
         for frame in frames:

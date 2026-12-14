@@ -374,14 +374,21 @@ class Connection:
         return max(0, budget - sum(encoded_size(frame) for frame in frames))
 
     def _probe_frames(self, max_bytes: int) -> list[Frame]:
-        """Build one PTO probe (ADR-0001 item 11): CRYPTO first, then data, then PING."""
+        """Build one PTO probe: CRYPTO, new data, oldest unacked data/FIN, then PING."""
         if self.handshake.keys is None:
             # Handshake not done: resend the ClientHello (a server has nothing to resend;
             # it repairs a lost ServerHello when the repeated ClientHello arrives).
             hellos: list[Frame] = list(self.handshake.start())
             return hellos if hellos else [PingFrame()]
         frames: list[Frame] = list(self.streams.pop_frames(max_bytes))
-        return frames if frames else [PingFrame()]
+        if frames:
+            return frames
+        # ADR-0003: no new data left, so repeat the oldest unacked range to repair
+        # a tail loss. This is a probe, not a loss: the original packet stays in flight.
+        oldest = self.streams.oldest_unacked(max_bytes)
+        if oldest is not None:
+            return [oldest]
+        return [PingFrame()]
 
     def next_timeout(self) -> float | None:
         """Earliest of the recovery and idle deadlines, or None when closed (spec 03 s8)."""

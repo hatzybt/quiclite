@@ -2664,3 +2664,41 @@ python scripts/agentkit.py run -- test -s bench/results/first_run/c3_cwnd.png
 5. Why: `bench/first_run.py` calls `tools/netem/setup_ns.sh 50 1 20`, starts the QUIC-lite server with `ip netns exec qb`, starts the client in `qa`, waits for the server's `done` stream, then repeats the same pattern with the single-connection TLS/TCP baseline. It reads the two result JSONs to compute goodput in Mbit/s, reads `git rev-parse HEAD`, and parses the `metrics` qlog events into the C3 plot. If you ever need to clean up by hand, run `sudo bash tools/netem/teardown.sh`.
 
 ---
+
+## A-W4-99 - Gate G4
+_Finished: 2026-12-14 09:30:49_
+
+**Files**
+- progress/gates/G4.md: new gate evidence table for G4 (benchmark existence, C1/C2, C4, make check).
+- progress/journal/A-W4-99.md: this journal.
+- progress/status.json, progress/PROGRESS.md, docs/manual/STEPS.md: updated by `agentkit.py done`.
+
+**What to do**
+1. Go to the repository root and check out the gate branch:
+```bash
+cd /home/hatzy/Projects/quiclite
+git switch a/A-W4-99
+```
+2. Prove the first benchmark result exists and is readable:
+```bash
+python scripts/agentkit.py run -- test -s bench/results/first_run/summary.json
+```
+   Expect exit code 0 with no output (a non-empty file exists).
+3. Run the C1/C2 congestion-control tests:
+```bash
+python scripts/agentkit.py run -- pytest tests/unit/recovery/test_congestion_c1_c2.py -q
+```
+   Expect `3 passed` and exit code 0.
+4. Run the C4 invariant test:
+```bash
+python scripts/agentkit.py run -- pytest tests/sim/test_c4_invariant.py -q
+```
+   Expect `2 passed` and exit code 0.
+5. Run the whole project check:
+```bash
+python scripts/agentkit.py run -- make check
+```
+   Expect ruff `All checks passed!`, mypy `Success: no issues found in 22 source files`, `imports ok`, and `445 passed`.
+6. Copy the command, exit code and PASS/FAIL into the table in `progress/gates/G4.md`. Why: a gate is only closed when its evidence file lists every criterion with a real recorded result; `agentkit.py done` refuses the task if any command in the table failed.
+
+---

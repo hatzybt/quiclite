@@ -3145,3 +3145,48 @@ Goal: add the nightly soak yourself and see that it fails when the soak fails.
 8. Run the whole check once: `make check` -> expected `526 passed`.
 
 ---
+
+## E-W5-03 - Run the 1,000-seed soak and triage failures
+_Finished: 2026-12-14 16:20:46_
+
+**Files**
+- `progress/triage/seed-<n>.md`: 34 new files, one per failing seed (70, 85, 111, 168, 186, 206,
+  225, 229, 232, 259, 283, 292, 317, 378, 398, 442, 479, 616, 623, 650, 651, 657, 721, 736, 802,
+  810, 854, 866, 899, 926, 948, 970, 976, 988). Each has the parameters, the reported reason, the
+  state at the failure, the owner guess with evidence, and the last 30 qlog lines.
+- `progress/triage/INDEX.md`: the summary table plus the two root causes and the fix list.
+- Nothing else. `tools/soak.py` was **not** changed (not in this task's `Files:` line).
+
+**What to do**
+Goal: repeat the triage and check my two conclusions yourself.
+
+1. Run the soak and keep the whole output (about 6-7 minutes):
+   ```
+   python scripts/agentkit.py run --timeout 3600 -- python tools/soak.py --seeds 1000
+   ```
+   Expected: 34 `FAIL seed=...` lines and `34 failures out of 1000`, exit code 1. Do **not** add
+   `| tail` - the first time I did, the list of failing seeds was cut off and I had to run it again.
+2. Replay one failing seed:
+   ```
+   python tools/soak.py --seed 70
+   ```
+   Expected: the same `FAIL seed=70 ...` line, so triage always starts from a reproducible run.
+3. See cause 1 (probe credit) for yourself. Take seed 70's numbers: `in_flight 10794`, `cwnd 8400`.
+   The excess is 2394 bytes = two 1200-byte packets minus 6 bytes of header slack. In a short script,
+   build the same simulation (see step 2 of `progress/journal/E-W5-01.md`), and when you emit a
+   datagram while `conn.recovery.probe_needed` is true, remember its `pn`. At the failing moment,
+   sum `pkt.size` for those pns that are still inside `conn.recovery._sent._packets` (the unacked
+   map) and add it to `cwnd + 1200`: the sum covers `in_flight`. That proves the probes are real and
+   still flying, i.e. the checker, not the sender, is wrong.
+4. See cause 2 (idle timeout) for yourself: re-run seed 206 with
+   `Config(encrypt=True, idle_timeout=300.0)` instead of the default 30 s.
+   Expected: the transfer finishes byte-exact at about t=101 s. Why: the silence before the failure
+   was PTO backoff, which the spec allows to grow to `2**6` times the base PTO interval.
+5. Check nothing else is broken:
+   ```
+   test -s progress/triage/INDEX.md            # the task's Done when line
+   pytest tests/sim -q                          # the simulator tests stay green
+   ```
+   Expected: exit 0 and all tests passing.
+
+---

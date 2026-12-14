@@ -1,6 +1,6 @@
-# Progress report (generated 2026-12-14 15:27:28 - do not edit by hand)
+# Progress report (generated 2026-12-14 16:20:46 - do not edit by hand)
 
-**Overall: 87 / 114 required tasks done (76 %)**
+**Overall: 88 / 114 required tasks done (77 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
@@ -8,7 +8,7 @@
 | B | 14 | 0 | 0 | 3 |
 | C | 14 | 0 | 0 | 3 |
 | D | 12 | 0 | 0 | 2 |
-| E | 20 | 0 | 0 | 11 |
+| E | 21 | 0 | 0 | 10 |
 
 ## In progress
 - none
@@ -17,13 +17,14 @@
 - none
 
 ## Next ready task per role
-- A: nothing ready
+- A: A-W5-99 - Gate G5
 - B: nothing ready
 - C: nothing ready
 - D: nothing ready
-- E: E-W5-03 - Run the 1,000-seed soak and triage failures
+- E: nothing ready
 
 ## Recently finished
+- E-W5-03 - Run the 1,000-seed soak and triage failures (2026-12-14 16:20:46)
 - E-W5-02 - Nightly CI soak (2026-12-14 15:27:28)
 - E-W5-01 - Soak tool with invariants and watchdog (2026-12-14 15:20:00)
 - D-W5-02 - Timer drift and resource cleanup (2026-12-14 15:08:19)
@@ -38,4 +39,3 @@
 - E-W4-04 - First benchmark run and the C3 plot (human steps inside) (2026-12-11 10:03:57)
 - E-W4-03 - Simulator bandwidth limit and the C4 invariant (2026-12-10 16:26:49)
 - E-W4-02 - netem namespace scripts (human steps inside) (2026-12-10 15:57:13)
-- E-W4-01 - TCP baselines (single mux and parallel TLS) (2026-12-10 15:08:22)

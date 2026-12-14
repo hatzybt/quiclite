@@ -2702,3 +2702,31 @@ python scripts/agentkit.py run -- make check
 6. Copy the command, exit code and PASS/FAIL into the table in `progress/gates/G4.md`. Why: a gate is only closed when its evidence file lists every criterion with a real recorded result; `agentkit.py done` refuses the task if any command in the table failed.
 
 ---
+
+## A-W5-01 - Close during loss and packets after close
+_Finished: 2026-12-14 09:52:28_
+
+**Files**
+- tests/sim/test_connection_close_edge.py: new simulator tests for close-at-20%-loss, packets-after-close and close-during-handshake.
+- progress/journal/A-W5-01.md: this journal.
+- progress/status.json, progress/PROGRESS.md, docs/manual/STEPS.md: updated by `agentkit.py done`.
+
+**What to do**
+1. Go to the repository root and check out the task branch:
+```bash
+cd /home/hatzy/Projects/quiclite
+git switch a/A-W5-01
+```
+2. Run the new close edge tests:
+```bash
+python scripts/agentkit.py run -- pytest tests/sim/test_connection_close_edge.py -q
+```
+   Expect `3 passed` and exit code 0.
+3. Run the whole project check:
+```bash
+python scripts/agentkit.py run -- make check
+```
+   Expect ruff `All checks passed!`, mypy `Success: no issues found in 22 source files`, `imports ok`, and `448 passed`.
+4. Why: the first test finishes the handshake at 20 % loss, calls `client.close()`, and waits until the server is closed. If the CLOSE packet is lost, the server closes on its 5 s idle timer instead, so the run ends either way without a busy loop. The second test closes the client, injects an extra ONE_RTT datagram, and asserts the stats and the send queue do not change. The third closes immediately after construction and waits for the plaintext CONNECTION_CLOSE to reach the server, proving the handshake close cannot hang.
+
+---

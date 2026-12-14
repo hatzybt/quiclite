@@ -2911,3 +2911,65 @@ _Finished: 2026-12-14 14:35:30_
 7. Run everything: `make check`. Expected: ruff and mypy clean, `504 passed, 1 xfailed`.
 
 ---
+
+## D-W5-01 - R7 blackhole
+_Finished: 2026-12-14 14:54:10_
+
+**Files**
+- tests/sim/test_r7_blackhole.py: new file with 2 tests x 4 seeds. `Blackhole` is a link
+  filter that drops every datagram inside a virtual-time window and counts the drops.
+  `StepCounter` is a `Simulation` invariant (the runner calls it after every step) that
+  counts loop iterations for the no-busy-loop check.
+
+**What to do**
+1. Read `docs/spec/04-test-catalog.md` row R7 and `docs/spec/03-algorithms.md` sections 6 and
+   8. Why: R7 is the acceptance sentence, section 6 gives the PTO backoff that keeps the
+   connection alive during the blackhole, and section 8 gives the idle timeout used in the
+   permanent case.
+2. Build a drop filter in `tests/sim/test_r7_blackhole.py`:
+   ```python
+   class Blackhole:
+       def __init__(self, start: float = 0.0, end: float | None = None) -> None:
+           self.start, self.end, self.dropped = start, end, 0
+
+       def __call__(self, data: bytes, now: float) -> bytes | None:
+           if now >= self.start and (self.end is None or now < self.end):
+               self.dropped += 1
+               return None
+           return data
+   ```
+   Why: `SimLink.filters` receives `(data, now)`, so one filter can lose everything inside a
+   time window and let everything through outside it - a blackhole you can switch off.
+   For the permanent case leave `end=None`. Start it at `float("inf")` when you plan to set
+   the window later, otherwise it drops the handshake as well (I hit exactly that bug, see
+   section 5).
+3. Count simulation steps with an invariant:
+   ```python
+   class StepCounter:
+       def __init__(self) -> None:
+           self.steps = 0
+
+       def __call__(self, sim: Simulation) -> None:
+           self.steps += 1
+   sim.invariants.append(StepCounter())
+   ```
+   Why: `Simulation.run_until` calls every invariant after each step, so the counter is the
+   "number of calls to the connection" that the task asks for; a busy loop shows up as a
+   huge number.
+4. Scenario (a): run the handshake, open 2 streams and send 60,000 bytes each with `fin`,
+   then set the window to `[now + 5*DELAY, now + 5*DELAY + 5.0]` on BOTH directions and run
+   until every stream is finished at the server:
+   ```
+   pytest tests/sim/test_r7_blackhole.py -q
+   ```
+   Expected: `8 passed`. Assert `dropped > 0`, `elapsed > 5.0` and every stream byte-exact.
+   Use `Config(encrypt=False, idle_timeout=300.0)`: the PTO backoff reaches a 64 s interval,
+   so a 30 s idle timeout would close the connection during a legal blackhole.
+5. Scenario (b): `Config(encrypt=False, idle_timeout=5.0)` with a permanent blackhole from
+   t = 0, then `run_until` both sides have a `Closed` event. Assert the code is
+   `ERR_IDLE_TIMEOUT` (0x100, from `quiclite.wire.errors`), the reason is `"idle timeout"`,
+   and `steps < 5000`.
+   Expected: both close at about t = 10 s after 6 steps.
+6. Run everything: `make check`. Expected: `513 passed`, ruff and mypy clean.
+
+---

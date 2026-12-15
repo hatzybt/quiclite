@@ -236,12 +236,12 @@ def test_unpinned_client_accepts_the_mitm_and_documents_the_limit() -> None:
 
 def test_factories_reject_wrong_arguments() -> None:
     """A wrong pin length or a factory on the wrong side is a bug in the caller, not on the wire."""
-    key, _ = ed25519(SERVER_SEED)
+    key, public_key = ed25519(SERVER_SEED)
     with pytest.raises(ValueError):
         pinned_client(random.Random(1), b"too short")
     with pytest.raises(ValueError):
         pinned_client(random.Random(1), bytes(KEY_LEN + 1))
     with pytest.raises(ValueError):
-        signing_server(random.Random(1), key).enable_pinning(bytes(KEY_LEN))
+        signing_server(random.Random(1), key).enable_pinning(public_key)
     with pytest.raises(ValueError):
-        pinned_client(random.Random(1), bytes(KEY_LEN)).enable_signing(key)
+        pinned_client(random.Random(1), public_key).enable_signing(key)

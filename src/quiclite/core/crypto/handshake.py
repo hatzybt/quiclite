@@ -13,6 +13,8 @@ factories exist instead of keyword arguments.
 """
 from __future__ import annotations
 
+import hmac
+
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
@@ -32,8 +34,52 @@ SIGNATURE_LEN = 64
 HELLO_LEN = 1 + KEY_LEN
 SIGNED_HELLO_LEN = 1 + KEY_LEN + SIGNATURE_LEN
 
+_ED25519_P = (1 << 255) - 19
+_ED25519_D = (-121665 * pow(121666, -1, _ED25519_P)) % _ED25519_P
+_ED25519_SQRT_M1 = pow(2, (_ED25519_P - 1) // 4, _ED25519_P)
+_ED25519_SMALL_ORDER = frozenset(
+    bytes.fromhex(h)
+    for h in (
+        "0000000000000000000000000000000000000000000000000000000000000000",
+        "0100000000000000000000000000000000000000000000000000000000000000",
+        "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+        "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+        "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85",
+        "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa",
+        "0000000000000000000000000000000000000000000000000000000000000080",
+    )
+)
+
+
+def _validate_ed25519_public_key(raw: bytes) -> Ed25519PublicKey:
+    """Validate canonical Edwards25519 point encoding and reject small-order keys."""
+    if len(raw) != KEY_LEN:
+        raise ValueError(f"pinned public key must be {KEY_LEN} bytes, got {len(raw)}")
+    if raw in _ED25519_SMALL_ORDER:
+        raise ValueError("pinned Ed25519 public key has small order")
+    y = int.from_bytes(raw, "little") & ((1 << 255) - 1)
+    sign = raw[31] >> 7
+    if y >= _ED25519_P:
+        raise ValueError("pinned Ed25519 public key is not canonically encoded")
+    u = (y * y - 1) % _ED25519_P
+    v = (_ED25519_D * y * y + 1) % _ED25519_P
+    x2 = (u * pow(v, _ED25519_P - 2, _ED25519_P)) % _ED25519_P
+    if x2 == 0:
+        if sign != 0:
+            raise ValueError("pinned Ed25519 public key has invalid sign bit")
+        raise ValueError("pinned Ed25519 public key has small order")
+    x = pow(x2, (_ED25519_P + 3) // 8, _ED25519_P)
+    if (x * x - x2) % _ED25519_P != 0:
+        x = (x * _ED25519_SQRT_M1) % _ED25519_P
+    if (x * x - x2) % _ED25519_P != 0:
+        raise ValueError("pinned Ed25519 public key is not on curve")
+    return Ed25519PublicKey.from_public_bytes(raw)
+
 
 class Handshake:
+    """Sans-I/O 1-RTT X25519 handshake state machine with optional Ed25519 pinning."""
+
     def __init__(self, is_client: bool, rng: Rng) -> None:
         self._is_client = is_client
         self._private = X25519PrivateKey.from_private_bytes(rng.randbytes(KEY_LEN))
@@ -42,7 +88,7 @@ class Handshake:
         self._server_hello_frame: CryptoFrame | None = None
         self._keys: PacketKeys | None = None
         self._signing_key: Ed25519PrivateKey | None = None
-        self._pinned_public_key: bytes | None = None
+        self._pinned_key: Ed25519PublicKey | None = None
 
     def start(self) -> list[CryptoFrame]:
         """Client: returns [ClientHello]. Server: returns []."""
@@ -52,6 +98,8 @@ class Handshake:
 
     def on_crypto(self, frame: CryptoFrame) -> list[CryptoFrame]:
         """Returns frames to send back ([] when nothing to send). Idempotent for repeated hellos."""
+        if frame.offset != 0:
+            raise ProtocolError(f"CRYPTO frame offset must be 0, got {frame.offset}")
         if self._is_client:
             return self._on_server_hello(frame)
         return self._on_client_hello(frame)
@@ -60,17 +108,17 @@ class Handshake:
         """Make this (server) handshake sign its ServerHello. Used by ``signing_server``."""
         if self._is_client:
             raise ValueError("only a server handshake can sign its ServerHello")
+        if self._peer_pub is not None or self._keys is not None:
+            raise ValueError("cannot enable signing after handshake completion")
         self._signing_key = signing_key
 
     def enable_pinning(self, pinned_public_key: bytes) -> None:
         """Make this (client) handshake require the server's pinned key. See ``pinned_client``."""
         if not self._is_client:
             raise ValueError("only a client handshake can pin a server key")
-        if len(pinned_public_key) != KEY_LEN:
-            raise ValueError(
-                f"pinned public key must be {KEY_LEN} bytes, got {len(pinned_public_key)}"
-            )
-        self._pinned_public_key = bytes(pinned_public_key)
+        if self._peer_pub is not None or self._keys is not None:
+            raise ValueError("cannot enable pinning after handshake completion")
+        self._pinned_key = _validate_ed25519_public_key(bytes(pinned_public_key))
 
     @staticmethod
     def _parse_hello(data: bytes, expected_type: int) -> bytes:
@@ -88,7 +136,13 @@ class Handshake:
         raise ProtocolError("malformed handshake hello")
 
     def _shared_secret(self, peer_pub: bytes) -> bytes:
-        return self._private.exchange(X25519PublicKey.from_public_bytes(peer_pub))
+        try:
+            shared = self._private.exchange(X25519PublicKey.from_public_bytes(peer_pub))
+        except ValueError as exc:
+            raise ProtocolError("invalid peer X25519 public key") from exc
+        if hmac.compare_digest(shared, bytes(KEY_LEN)):
+            raise ProtocolError("weak X25519 shared secret")
+        return shared
 
     def _server_hello(self, client_pub: bytes) -> bytes:
         """The ServerHello for this client key: signed when a signing key is set."""
@@ -103,15 +157,13 @@ class Handshake:
         The pinned key authenticates the *signature*; the key inside the hello is the X25519 key
         the session is built from, which is a different key type and must not be compared to it.
         """
-        pinned = self._pinned_public_key
+        pinned = self._pinned_key
         if pinned is None:
             return
         if signature is None:
             raise ProtocolError("pinned client requires a signed ServerHello")
         try:
-            Ed25519PublicKey.from_public_bytes(pinned).verify(
-                signature, self._my_pub + server_pub
-            )
+            pinned.verify(signature, self._my_pub + server_pub)
         except InvalidSignature as exc:
             raise ProtocolError("bad ServerHello signature") from exc
 
@@ -122,23 +174,25 @@ class Handshake:
             return []
 
         self._check_pinned(server_pub, signature)
+        keys = derive_keys(self._shared_secret(server_pub), self._my_pub, server_pub, True)
         self._peer_pub = server_pub
-        self._keys = derive_keys(self._shared_secret(server_pub), self._my_pub, server_pub, True)
+        self._keys = keys
         return []
 
     def _on_client_hello(self, frame: CryptoFrame) -> list[CryptoFrame]:
         client_pub = self._parse_hello(frame.data, CLIENT_HELLO)
         if self._peer_pub is not None:
-            if client_pub == self._peer_pub:
+            if client_pub == self._peer_pub and self._server_hello_frame is not None:
                 # Repair a lost ServerHello by sending the exact same frame again.
-                assert self._server_hello_frame is not None
                 return [self._server_hello_frame]
             return []
 
+        keys = derive_keys(self._shared_secret(client_pub), client_pub, self._my_pub, False)
+        reply = CryptoFrame(0, self._server_hello(client_pub))
         self._peer_pub = client_pub
-        self._keys = derive_keys(self._shared_secret(client_pub), client_pub, self._my_pub, False)
-        self._server_hello_frame = CryptoFrame(0, self._server_hello(client_pub))
-        return [self._server_hello_frame]
+        self._keys = keys
+        self._server_hello_frame = reply
+        return [reply]
 
     @property
     def keys(self) -> PacketKeys | None:

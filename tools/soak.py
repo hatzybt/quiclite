@@ -178,6 +178,13 @@ class Watched(_TimerNudge):
         built = self.conn.pn - pn_before
         if built:  # this call built new packets
             self.last_traffic = now
+            max_size = self.conn.config.max_datagram_size
+            oversized = [len(d) for d in batch if len(d) > max_size]
+            if oversized and self.violation is None:
+                self.violation = (
+                    f"{self.side}: emitted datagram of {max(oversized)} bytes "
+                    f"(max {max_size})"
+                )
             added = recovery.bytes_in_flight - in_flight_before
             exempt = HANDSHAKE_EXEMPT and self._has_handshake_packet(batch)
             problem = None if exempt else gate_violation(

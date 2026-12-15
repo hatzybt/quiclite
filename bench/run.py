@@ -351,9 +351,8 @@ async def _child_server(cell_file: Path) -> None:
                 sid = event.stream_id
                 before = delivered.get(sid, 0)
                 delivered[sid] = before + len(event.data)
-                while delivered[sid] // message_bytes > before // message_bytes:
+                for index in range(before // message_bytes, delivered[sid] // message_bytes):
                     done += 1
-                    index = delivered[sid] // message_bytes - 1
                     arrived.append([sid, index, time.perf_counter()])
         reply = connection.open_stream()
         connection.send(reply, b"done", fin=True)
@@ -541,12 +540,11 @@ def run_scenario(
                     )
                 all_runs.append(latencies)
                 infos.append(info)
-                if sim:  # the simulator writes its own log; keep one file per run
-                    log = out / "runs" / f"{cell_name}-run{run:02d}.jsonl"
-                    with log.open("w", encoding="utf-8") as handle:
-                        handle.write(json.dumps({"cell": cell, **info}) + "\n")
-                        for row in latencies:
-                            handle.write(json.dumps(row) + "\n")
+                log = out / "runs" / f"{cell_name}-run{run:02d}.jsonl"
+                with log.open("w", encoding="utf-8") as handle:
+                    handle.write(json.dumps({"cell": cell, **info}) + "\n")
+                    for row in latencies:
+                        handle.write(json.dumps(row) + "\n")
         finally:
             if not sim and not LOOPBACK:
                 teardown_namespaces()

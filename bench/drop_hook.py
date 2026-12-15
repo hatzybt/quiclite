@@ -29,7 +29,6 @@ class DropHook:
         self.dropped_pn: int | None = None
         self.dropped_at: float | None = None
         self._streams_by_pn: dict[int, tuple[int, ...]] = {}
-        self._seen_since_drop_at = 0
 
     def on_qlog(self, event: dict[str, Any]) -> None:
         """Remember which streams travelled in each outgoing packet."""

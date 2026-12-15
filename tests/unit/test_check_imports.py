@@ -39,3 +39,20 @@ def test_from_random_import_fails(tmp_path: Path) -> None:
     result = run_checker(tmp_path)
     assert result.returncode == 1
     assert "forbidden import random" in result.stdout
+
+
+def test_sans_io_calls_and_extra_modules_fail(tmp_path: Path) -> None:
+    """TOOL-03: threading, secrets, print(), open(), and os.urandom() fail check_imports."""
+    samples = (
+        "import threading\n",
+        "import secrets\n",
+        "print('hi')\n",
+        "open('x')\n",
+        "os.urandom(8)\n",
+    )
+    for idx, code in enumerate(samples):
+        sub = tmp_path / f"case_{idx}"
+        sub.mkdir()
+        (sub / "bad.py").write_text(code, encoding="utf-8")
+        result = run_checker(sub)
+        assert result.returncode == 1, code

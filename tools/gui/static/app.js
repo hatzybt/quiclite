@@ -1,8 +1,11 @@
 (() => {
   "use strict";
 
+  const VALID_TABS = new Set(["hol", "congestion", "mitm", "playground", "benchmarks"]);
+  const initialTabParam = new URLSearchParams(window.location.search).get("tab");
+
   const state = {
-    activeTab: "hol",
+    activeTab: VALID_TABS.has(initialTabParam) ? initialTabParam : "hol",
     theme: localStorage.getItem("quiclite-theme") || "dark",
     mitmMode: "unpinned_attack",
     pgMode: "sim",
@@ -52,14 +55,20 @@
     state.theme = theme === "light" ? "light" : "dark";
     document.documentElement.setAttribute("data-theme", state.theme);
     localStorage.setItem("quiclite-theme", state.theme);
-    $("theme-label").textContent = state.theme === "dark" ? "Projector light" : "Dark console";
+    const meta = $("theme-color-meta");
+    if (meta) meta.setAttribute("content", state.theme === "dark" ? "#0d0d0f" : "#ffffff");
+    $("theme-label").textContent = state.theme === "dark" ? "Light" : "Dark";
     if (state.hol) drawHolTimeline(state.hol);
     if (state.congestion) drawCongestionCharts(state.congestion);
     if (state.mitm) drawMitmSvg(state.mitm);
   }
 
   function switchTab(tabName) {
+    if (!VALID_TABS.has(tabName)) return;
     state.activeTab = tabName;
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", tabName);
+    window.history.replaceState(null, "", url.pathname + url.search);
     document.querySelectorAll(".tab").forEach((btn) => {
       const on = btn.dataset.tab === tabName;
       btn.classList.toggle("active", on);
@@ -251,7 +260,7 @@
     ctx.fillStyle = quicCol;
     ctx.fillText("QUIC", 10, midY + 9 + bandH / 2 + 4);
 
-    ctx.strokeStyle = cssVar("--border-subtle");
+    ctx.strokeStyle = cssVar("--rule");
     ctx.beginPath();
     ctx.moveTo(padL, midY);
     ctx.lineTo(width - padR, midY);
@@ -347,7 +356,7 @@
     const gridCol = cssVar("--grid-line");
     const inkMuted = cssVar("--ink-muted");
     const quicCol = cssVar("--quic");
-    const quicFill = cssVar("--quic-soft");
+    const quicFill = cssVar("--quic-fill");
     const tcpCol = cssVar("--tcp");
     const lossCol = cssVar("--danger");
 
@@ -547,7 +556,7 @@
     const xs = { client: 185, proxy: 495, server: 795 };
     const ink = cssVar("--ink-primary");
     const muted = cssVar("--ink-muted");
-    const border = cssVar("--border-strong");
+    const border = cssVar("--rule-strong");
     const surface = cssVar("--bg-surface");
     const quic = cssVar("--quic");
     const tcp = cssVar("--tcp");
@@ -686,7 +695,7 @@
           .filter(Boolean)
           .join(" ");
         const frames = p.dropped ? "DROPPED" : (p.frames || []).join(", ");
-        return `<tr class="${cls}" data-seq="${p.seq}">
+        return `<tr class="${cls}" data-seq="${p.seq}" tabindex="0">
           <td>${p.seq}</td>
           <td>${p.t.toFixed(2)}s</td>
           <td>${escapeHtml(p.dir)}</td>
@@ -732,21 +741,16 @@
     const badge = $("bench-job-badge");
     const stopBtn = $("bench-stop-btn");
     if (!job) {
-      badge.className = "badge badge-neutral";
+      badge.className = "meta-tag";
       badge.textContent = "Idle";
       stopBtn.classList.add("hidden");
     } else {
-      badge.textContent = `${job.status} (${job.elapsed_s}s)`;
-      badge.className =
-        job.status === "running"
-          ? "badge badge-quic"
-          : job.status === "done"
-            ? "badge badge-ok"
-            : "badge badge-danger";
+      badge.textContent = `${job.status} (${job.elapsed_s} s)`;
+      badge.className = "meta-tag";
       stopBtn.classList.toggle("hidden", job.status !== "running");
       $("bench-job-cmd").textContent = job.cmd;
       const logEl = $("bench-logs");
-      logEl.textContent = (job.logs || []).join("\n") || "Waiting for output...";
+      logEl.textContent = (job.logs || []).join("\n") || "Waiting for output…";
       logEl.scrollTop = logEl.scrollHeight;
     }
 
@@ -759,13 +763,13 @@
       plotsEl.innerHTML = bm.plots
         .map((p) => {
           const url = `/api/benchmarks/artifact?path=${encodeURIComponent(p.path)}&v=${p.mtime}`;
-          return `<div class="plot-card" data-plot-url="${escapeHtml(url)}" data-plot-title="${escapeHtml(p.group + " / " + p.name)}">
-            <img src="${escapeHtml(url)}" alt="${escapeHtml(p.name)}" loading="lazy" />
+          return `<button type="button" class="plot-card" data-plot-url="${escapeHtml(url)}" data-plot-title="${escapeHtml(p.group + " / " + p.name)}">
+            <img src="${escapeHtml(url)}" alt="${escapeHtml(p.name)}" width="480" height="320" loading="lazy" />
             <div class="plot-meta mono">
               <span>${escapeHtml(p.name)}</span>
               <span>${escapeHtml(p.group)} · ${p.size_kb} KB</span>
             </div>
-          </div>`;
+          </button>`;
         })
         .join("");
     }
@@ -944,13 +948,20 @@
       });
     });
 
-    $("pg-packets-body").addEventListener("click", (e) => {
-      const tr = e.target.closest("tr[data-seq]");
+    const selectPacketRow = (target) => {
+      const tr = target.closest("tr[data-seq]");
       if (!tr || !state.playground) return;
       state.selectedPacketSeq = Number(tr.dataset.seq);
       const pkt = (state.playground.packets || []).find((p) => p.seq === state.selectedPacketSeq);
       if (pkt) showPacketHex(pkt);
       renderPlayground(state.playground);
+    };
+    $("pg-packets-body").addEventListener("click", (e) => selectPacketRow(e.target));
+    $("pg-packets-body").addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        selectPacketRow(e.target);
+      }
     });
 
     // Benchmark controls
@@ -1045,7 +1056,7 @@
     const es = new EventSource("/api/events");
 
     es.addEventListener("open", () => {
-      pill.className = "sse-pill live";
+      pill.className = "live-status live";
       label.textContent = "Live";
     });
     es.addEventListener("init", (ev) => {
@@ -1064,12 +1075,13 @@
       if (data.benchmarks) renderBenchmarks(data.benchmarks);
     });
     es.addEventListener("error", () => {
-      pill.className = "sse-pill error";
-      label.textContent = "Reconnecting";
+      pill.className = "live-status error";
+      label.textContent = "Reconnecting…";
     });
   }
 
   applyTheme(state.theme);
   bindEvents();
+  if (state.activeTab !== "hol") switchTab(state.activeTab);
   connectSse();
 })();

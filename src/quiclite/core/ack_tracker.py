@@ -1,52 +1,59 @@
 """Tracks which packet numbers we received and builds ACK frames (owner A)."""
 from __future__ import annotations
 
+from bisect import bisect_right
+
 from quiclite.wire.frames import AckFrame
 
 _MAX_ACK_RANGES = 16
+_MAX_TRACKED_RANGES = 256
 
 
 class AckTracker:
+    """Tracks received packet number ranges for replay detection and ACK generation."""
+
     def __init__(self) -> None:
         # Disjoint inclusive (start, end) ranges, sorted oldest first.
         self._ranges: list[tuple[int, int]] = []
+        # Any pn strictly below this floor was evicted and is treated as already seen.
+        self._dropped_below: int = 0
         # Arrival time (seconds) of the largest packet number received.
         self._largest_arrival: float = 0.0
         self._ack_eliciting_received: bool = False
 
     def is_duplicate(self, pn: int) -> bool:
-        return any(start <= pn <= end for start, end in self._ranges)
+        """Return True if ``pn`` has already been received or fell below the tracked floor."""
+        if pn < self._dropped_below:
+            return True
+        idx = bisect_right(self._ranges, pn, key=lambda r: r[0])
+        return idx > 0 and self._ranges[idx - 1][0] <= pn <= self._ranges[idx - 1][1]
 
     def on_packet_received(self, pn: int, now: float, ack_eliciting: bool) -> None:
-        if ack_eliciting:
-            self._ack_eliciting_received = True
+        """Record a received packet number and update ACK-eliciting state."""
         if self.is_duplicate(pn):
             return
+        if ack_eliciting:
+            self._ack_eliciting_received = True
 
         # A newly largest pn refreshes the time that build_ack measures from.
         if not self._ranges or pn > self._ranges[-1][1]:
             self._largest_arrival = now
 
-        new_start = new_end = pn
-        merged: list[tuple[int, int]] = []
-        inserted = False
-        for start, end in self._ranges:
-            if end + 1 < new_start:
-                # Entirely before the new pn.
-                merged.append((start, end))
-            elif new_end + 1 < start:
-                # Entirely after the new pn: put the new range here (once).
-                if not inserted:
-                    merged.append((new_start, new_end))
-                    inserted = True
-                merged.append((start, end))
-            else:
-                # Overlapping or touching: absorb it and keep merging.
-                new_start = min(new_start, start)
-                new_end = max(new_end, end)
-        if not inserted:
-            merged.append((new_start, new_end))
-        self._ranges = merged
+        idx = bisect_right(self._ranges, pn, key=lambda r: r[0])
+        merge_left = idx > 0 and self._ranges[idx - 1][1] + 1 == pn
+        merge_right = idx < len(self._ranges) and pn + 1 == self._ranges[idx][0]
+        if merge_left and merge_right:
+            self._ranges[idx - 1 : idx + 1] = [(self._ranges[idx - 1][0], self._ranges[idx][1])]
+        elif merge_left:
+            self._ranges[idx - 1] = (self._ranges[idx - 1][0], pn)
+        elif merge_right:
+            self._ranges[idx] = (pn, self._ranges[idx][1])
+        else:
+            self._ranges.insert(idx, (pn, pn))
+
+        if len(self._ranges) > _MAX_TRACKED_RANGES:
+            _evicted_start, evicted_end = self._ranges.pop(0)
+            self._dropped_below = max(self._dropped_below, evicted_end + 1)
 
     def should_send_ack(self) -> bool:
         """True if an ack-eliciting packet arrived since the last ACK we sent."""
@@ -62,4 +69,5 @@ class AckTracker:
         return AckFrame(largest=largest, delay_us=delay_us, ranges=tuple(newest_first))
 
     def on_ack_sent(self) -> None:
+        """Clear the pending ACK flag after emitting an ACK frame."""
         self._ack_eliciting_received = False

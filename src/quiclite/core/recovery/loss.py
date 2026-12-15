@@ -44,6 +44,7 @@ class Recovery:
         self.smoothed_rtt = self._rtt.smoothed_rtt
         self._sent = SentPackets()
         self.largest_acked = -1
+        self._largest_sent_pn = -1
         self.last_ack_eliciting_time: float | None = None
         self.loss_time: float | None = None
         self.pto_count = 0
@@ -58,6 +59,7 @@ class Recovery:
         """Store ack-eliciting packets only (spec 03 section 6, step 3)."""
         if size < 0:
             raise ValueError(f"packet size must be non-negative: {size}")
+        self._largest_sent_pn = max(self._largest_sent_pn, pn)
         if not ack_eliciting:
             return
         previous = self._sent.pop(pn)

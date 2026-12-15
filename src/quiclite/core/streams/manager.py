@@ -200,6 +200,41 @@ class StreamManager:
                 already += high - low
         return (end - start) - already
 
+    def check_frames(self, frames: Sequence[StreamFrame]) -> None:
+        """Verify all STREAM frames fit stream and connection windows before storing any."""
+        extra_total = 0
+        staged: dict[int, list[list[int]]] = {}
+        for frame in frames:
+            if not _is_valid_stream_id(frame.stream_id):
+                raise ProtocolError(f"invalid stream id: {frame.stream_id}")
+            if frame.offset < 0:
+                raise ProtocolError(f"negative stream offset: {frame.offset}")
+            end = frame.offset + len(frame.data)
+            state = self._streams.get(frame.stream_id)
+            if state is None:
+                read_offset = 0
+                window = self.config.stream_recv_window
+                base_added = len(frame.data)
+            else:
+                read_offset = state.recv.read_offset
+                window = state.recv.window
+                base_added = self._bytes_frame_would_add(state.recv, frame.offset, frame.data)
+            if end > read_offset + window:
+                raise ReceiveWindowExceeded("stream frame does not fit the receive window")
+            start = max(frame.offset, read_offset)
+            if start < end:
+                seen = staged.setdefault(frame.stream_id, [])
+                overlap = 0
+                for s_start, s_end in seen:
+                    lo = max(start, s_start)
+                    hi = min(end, s_end)
+                    if lo < hi:
+                        overlap += hi - lo
+                extra_total += max(0, base_added - overlap)
+                _insert_range(seen, start, end)
+            if self._total_buffered + extra_total > self.config.conn_recv_window:
+                raise ReceiveWindowExceeded("connection receive window exceeded")
+
     def on_stream_frame(self, frame: StreamFrame) -> None:
         """Buffer received data. Raises ReceiveWindowExceeded / ProtocolError."""
         if not _is_valid_stream_id(frame.stream_id):

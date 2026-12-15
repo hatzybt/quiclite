@@ -43,7 +43,9 @@ def _server_hello() -> CryptoFrame:
 
 def test_stream_frame_becomes_stream_data_event() -> None:
     conn = _conn()
-    conn.receive_datagram(_packet([StreamFrame(0, 0, b"hello")], pn=1), 1.0)
+    conn.receive_datagram(
+        _packet([StreamFrame(0, 0, b"hello")], pn=1, flags=FLAG_ONE_RTT, cid=conn.cid), 1.0
+    )
 
     assert conn.next_event() == StreamData(0, b"hello", False)
     assert conn.next_event() is None
@@ -53,17 +55,21 @@ def test_stream_frame_becomes_stream_data_event() -> None:
 
 def test_out_of_order_stream_frames_are_delivered_in_order() -> None:
     conn = _conn()
-    conn.receive_datagram(_packet([StreamFrame(0, 5, b"world")], pn=2), 1.0)
+    conn.receive_datagram(
+        _packet([StreamFrame(0, 5, b"world")], pn=2, flags=FLAG_ONE_RTT, cid=conn.cid), 1.0
+    )
     assert conn.next_event() is None
 
-    conn.receive_datagram(_packet([StreamFrame(0, 0, b"hello")], pn=3), 1.0)
+    conn.receive_datagram(
+        _packet([StreamFrame(0, 0, b"hello")], pn=3, flags=FLAG_ONE_RTT, cid=conn.cid), 1.0
+    )
     assert conn.next_event() == StreamData(0, b"helloworld", False)
     assert conn.next_event() is None
 
 
 def test_duplicate_datagram_is_ignored() -> None:
-    datagram = _packet([StreamFrame(0, 0, b"hi")], pn=5)
     conn = _conn()
+    datagram = _packet([StreamFrame(0, 0, b"hi")], pn=5, flags=FLAG_ONE_RTT, cid=conn.cid)
     conn.receive_datagram(datagram, 1.0)
     conn.receive_datagram(datagram, 2.0)
 
@@ -76,7 +82,7 @@ def test_duplicate_datagram_is_ignored() -> None:
 def test_garbage_and_bad_frames_are_ignored() -> None:
     conn = _conn()
     conn.receive_datagram(b"not a quiclite packet", 0.0)
-    bad_frames = encode_packet(Header(flags=FLAG_HANDSHAKE, cid=b"\x00" * 8, pn=1), b"\xff")
+    bad_frames = encode_packet(Header(flags=FLAG_HANDSHAKE, cid=conn.cid, pn=1), b"\xff")
     conn.receive_datagram(bad_frames, 1.0)
 
     assert conn.stats["decode_errors"] == 1
@@ -86,7 +92,7 @@ def test_garbage_and_bad_frames_are_ignored() -> None:
 
 def test_ping_is_ack_eliciting_but_emits_no_app_event() -> None:
     conn = _conn()
-    conn.receive_datagram(_packet([PingFrame()], pn=7), 1.0)
+    conn.receive_datagram(_packet([PingFrame()], pn=7, cid=conn.cid), 1.0)
 
     assert conn.stats["pings_received"] == 1
     assert conn.stats["packets_received"] == 1
@@ -97,7 +103,7 @@ def test_ping_is_ack_eliciting_but_emits_no_app_event() -> None:
 def test_client_crypto_installs_keys_and_emits_handshake_done() -> None:
     conn = _conn()
     conn.datagrams_to_send(0.0)  # flush the initial ClientHello queued on construction
-    conn.receive_datagram(_packet([_server_hello()], pn=3), 1.0)
+    conn.receive_datagram(_packet([_server_hello()], pn=3, cid=conn.cid), 1.0)
 
     assert conn.handshake.keys is not None
     assert conn.next_event() == HandshakeDone()
@@ -113,7 +119,9 @@ def test_server_crypto_queues_reply_and_one_rtt_finishes_handshake() -> None:
     assert any(isinstance(frame, CryptoFrame) for frame in server.crypto_queue)
     assert server.next_event() is None  # the server waits for ONE_RTT
 
-    server.receive_datagram(_packet([PingFrame()], pn=2, flags=FLAG_ONE_RTT), 2.0)
+    server.receive_datagram(
+        _packet([PingFrame()], pn=2, flags=FLAG_ONE_RTT, cid=b"\x11" * 8), 2.0
+    )
     assert server.next_event() == HandshakeDone()
     assert server.next_event() is None
 
@@ -137,15 +145,18 @@ def test_ack_heals_and_requeues_lost_crypto_frames() -> None:
 
 def test_close_emits_one_event_and_later_datagrams_are_ignored() -> None:
     conn = _conn()
-    conn.receive_datagram(
-        _packet([CloseFrame(7, "bye"), CloseFrame(9, "again")], pn=1), 1.0
+    close_pkt = _packet(
+        [CloseFrame(7, "bye"), CloseFrame(9, "again")], pn=1, flags=FLAG_ONE_RTT, cid=conn.cid
     )
+    conn.receive_datagram(close_pkt, 1.0)
 
     assert conn.closed is True
     assert conn.next_event() == Closed(7, "bye")
     assert conn.next_event() is None
 
-    conn.receive_datagram(_packet([StreamFrame(0, 0, b"ignored")], pn=2), 2.0)
+    conn.receive_datagram(
+        _packet([StreamFrame(0, 0, b"ignored")], pn=2, flags=FLAG_ONE_RTT, cid=conn.cid), 2.0
+    )
     assert conn.next_event() is None
     assert conn.stats["packets_received"] == 1
 
@@ -153,7 +164,9 @@ def test_close_emits_one_event_and_later_datagrams_are_ignored() -> None:
 def test_receive_window_exceeded_packet_is_not_acked() -> None:
     config = Config(encrypt=False, conn_recv_window=4, stream_recv_window=4)
     conn = _conn(config=config)
-    conn.receive_datagram(_packet([StreamFrame(0, 0, b"12345")], pn=9), 1.0)
+    conn.receive_datagram(
+        _packet([StreamFrame(0, 0, b"12345")], pn=9, flags=FLAG_ONE_RTT, cid=conn.cid), 1.0
+    )
 
     assert conn.next_event() is None
     assert conn.stats["packets_received"] == 0

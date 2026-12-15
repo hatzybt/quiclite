@@ -25,6 +25,7 @@ from quiclite.wire.errors import (
     ERR_PROTOCOL_VIOLATION,
     AuthError,
     DecodeError,
+    ProtocolError,
     ReceiveWindowExceeded,
 )
 from quiclite.wire.frames import (
@@ -52,9 +53,12 @@ from quiclite.wire.header import (
 from quiclite.wire.varint import varint_size
 
 _MAX_PACKETS_PER_CALL = 20
+_MAX_WIRE_PN = (1 << 62) - 1
 
 
 class Connection:
+    """Sans-I/O QUIC-lite connection state machine used by io/ and the simulator."""
+
     cid: bytes                 # 8-byte connection id (server learns it from the first packet)
     stats: dict[str, int]      # counters, see docs/spec/03-algorithms.md section 9
 
@@ -65,7 +69,6 @@ class Connection:
         self.config = config
         self.rng = rng
         self.qlog = qlog
-        self.now = now
         # The client picks its id; the server uses zeros until the first packet arrives.
         self.cid = rng.randbytes(8) if is_client else b"\x00" * 8
         self.stats: defaultdict[str, int] = defaultdict(int)
@@ -199,11 +202,16 @@ class Connection:
         )
         return datagram
 
-    def _handle_frame(self, frame: Frame, now: float) -> None:
+    def _handle_frame(self, frame: Frame, now: float) -> CloseFrame | None:
         """03 section 4 step 6: dispatch one frame in the order it appeared."""
         if isinstance(frame, StreamFrame):
             self.streams.on_stream_frame(frame)
         elif isinstance(frame, AckFrame):
+            max_sent_pn = max(self.pn - 1, self.recovery._largest_sent_pn)
+            if frame.largest > max_sent_pn:
+                raise ProtocolError(
+                    f"ACK largest {frame.largest} exceeds largest sent pn {max_sent_pn}"
+                )
             result = self.recovery.on_ack_received(frame, now)
             for packet in result.acked:
                 self.streams.on_frames_acked(packet.frames)
@@ -214,13 +222,22 @@ class Connection:
             # After the handshake completes, CRYPTO carries nothing useful: ignoring it keeps a
             # repeated (or injected) ClientHello from queueing new CRYPTO packets (ADR 0006).
             if not self._handshake_done_emitted:
+                had_keys = self.handshake.keys is not None
                 self.crypto_queue.extend(self.handshake.on_crypto(frame))
+                if (
+                    not had_keys
+                    and self.handshake.keys is not None
+                    and not self._key_installed_logged
+                ):
+                    self._key_installed_logged = True
+                    self._qlog(now, "key_installed", {})
         elif isinstance(frame, PingFrame):
             # PING is ack-eliciting; the counter is handy for the week-1 exchange.
             self.stats["pings_received"] += 1
         elif isinstance(frame, CloseFrame):
-            self._emit_close(frame.error_code, frame.reason, now)
+            return frame
         # PaddingFrame needs no work.
+        return None
 
     def _loss_reason(self, pn: int) -> str:
         """qlog reason for one lost packet (03 section 6 step 5, spec 02 qlog table).
@@ -238,7 +255,7 @@ class Connection:
         Every loss also produces the ``packet_lost`` qlog event (spec 02 qlog table),
         whether it came from ``AckResult.lost`` or from a timeout in ``handle_timeout``.
         """
-        when = self.now if now is None else now
+        when = self._last_activity if now is None else now
         for packet in lost:
             reason = self._loss_reason(packet.pn)
             self._qlog(when, "packet_lost", {"pn": packet.pn, "reason": reason})
@@ -249,10 +266,13 @@ class Connection:
 
     def receive_datagram(self, data: bytes, now: float) -> None:
         """Receive one datagram following docs/spec/03-algorithms.md section 4."""
-        # 1. A bad header is counted and dropped.
+        # 1. A bad header (or un-ACKable pn >= 2^62) is counted and dropped.
         try:
             header, body = decode_packet(data)
         except DecodeError:
+            self.stats["decode_errors"] += 1
+            return
+        if header.pn > _MAX_WIRE_PN:
             self.stats["decode_errors"] += 1
             return
 
@@ -260,12 +280,18 @@ class Connection:
         if self.closed:
             return
 
-        if not self.is_client and not self._received_packet:
-            self.cid = header.cid  # the server learns the id from the first packet
-        self._received_packet = True
+        # Post-handshake plaintext HANDSHAKE packets cannot carry valid encrypted traffic
+        # and must not poison the shared PN space or spoof ACKs (ADR 0006).
+        if (
+            self.config.encrypt
+            and self._handshake_done_emitted
+            and header.flags == FLAG_HANDSHAKE
+        ):
+            return
 
         # 3. Plaintext mode: HANDSHAKE is always plain and ONE_RTT is plain when
-        # config.encrypt is False.
+        # config.encrypt is False. Run AEAD before CID matching on sealed packets so
+        # wire bit-flips in the 17-byte AAD header are counted as auth_failures.
         sealed = header.flags == FLAG_ONE_RTT and self.config.encrypt
         if sealed:
             keys = self.handshake.keys
@@ -278,6 +304,10 @@ class Connection:
                 self._qlog(now, "auth_failure", {"pn": header.pn})
                 return
 
+        # Enforce CID match on the client and on the server once learned.
+        if (self.is_client or self._received_packet) and header.cid != self.cid:
+            return
+
         # 4. Bad frames close a sealed packet; a bad plaintext HANDSHAKE is dropped.
         try:
             frames = decode_frames(body)
@@ -286,25 +316,66 @@ class Connection:
                 self._emit_close(ERR_PROTOCOL_VIOLATION, "malformed frames", now)
             return
 
+        # Spec 01 §6: enforce which frames may travel in each packet type.
+        if header.flags == FLAG_HANDSHAKE:
+            allowed: tuple[type[Frame], ...] = (
+                (CryptoFrame, AckFrame, PaddingFrame, PingFrame, CloseFrame)
+                if self.handshake.keys is None
+                else (CryptoFrame, AckFrame, PaddingFrame, PingFrame)
+            )
+            if any(not isinstance(frame, allowed) for frame in frames):
+                return
+        elif any(isinstance(frame, CryptoFrame) for frame in frames):
+            self._emit_close(ERR_PROTOCOL_VIOLATION, "CRYPTO in ONE_RTT", now)
+            return
+
         # 5. Replay protection: a duplicated pn changes nothing else.
         if self.ack_tracker.is_duplicate(header.pn):
             self.stats["duplicates"] += 1
             return
 
-        # 6. Dispatch frames in order. ReceiveWindowExceeded is handled in step 7.
+        # Pre-check all STREAM frames atomically before mutating any connection state.
+        stream_frames = [frame for frame in frames if isinstance(frame, StreamFrame)]
+        if stream_frames:
+            try:
+                self.streams.check_frames(stream_frames)
+            except ReceiveWindowExceeded:
+                return
+            except ProtocolError as exc:
+                if sealed:
+                    self._emit_close(ERR_PROTOCOL_VIOLATION, str(exc), now)
+                return
+
+        # 6. Dispatch frames in order.
         ack_eliciting = any(is_ack_eliciting(frame) for frame in frames)
+        close_frame: CloseFrame | None = None
         try:
             for frame in frames:
-                self._handle_frame(frame, now)
+                close_frame = self._handle_frame(frame, now)
+                if close_frame is not None:
+                    break
         except ReceiveWindowExceeded:
             # 7. Drop the whole packet and do NOT ack it.
             return
+        except ProtocolError as exc:
+            if sealed:
+                self._emit_close(ERR_PROTOCOL_VIOLATION, str(exc), now)
+            return
+
+        # Latch the server's CID only after the first packet passes validation.
+        if not self.is_client and not self._received_packet:
+            self.cid = header.cid
+        self._received_packet = True
 
         # 8. A packet we kept is recorded (and will be acked by the send path).
         self.ack_tracker.on_packet_received(header.pn, now, ack_eliciting)
         self._last_activity = now
         self.stats["packets_received"] += 1
         self._qlog(now, "packet_received", {"pn": header.pn, "size": len(data)})
+
+        if close_frame is not None:
+            self._emit_close(close_frame.error_code, close_frame.reason, now)
+            return
 
         # 9. In-order stream bytes become app events.
         for stream_id, stream_data, fin in self.streams.read_ready():
@@ -318,16 +389,27 @@ class Connection:
         # 10. Tell the app when the handshake finished.
         self._maybe_handshake_done(header.flags, now)
 
+    def _fit_close_frame(self, frame: CloseFrame, flags: int) -> CloseFrame:
+        """Truncate a close reason on a UTF-8 boundary so the datagram fits max_datagram_size."""
+        budget = self._budget_left([], flags)
+        if encoded_size(frame) <= budget:
+            return frame
+        prefix = 1 + varint_size(frame.error_code)
+        max_len = max(0, budget - prefix - 2)
+        raw = frame.reason.encode("utf-8")[:max_len]
+        reason = raw.decode("utf-8", errors="ignore")
+        return CloseFrame(frame.error_code, reason)
+
     def datagrams_to_send(self, now: float) -> list[bytes]:
-        """Build plaintext datagrams following docs/spec/03-algorithms.md section 3."""
+        """Build outgoing datagrams following docs/spec/03-algorithms.md section 3."""
         if self.closed:
             return []
 
         # Step 1: a pending close goes out alone, once, then the connection closes.
         if self._pending_close is not None:
-            close_frame = self._pending_close
-            self._pending_close = None
             flags = FLAG_ONE_RTT if self.handshake.keys is not None else FLAG_HANDSHAKE
+            close_frame = self._fit_close_frame(self._pending_close, flags)
+            self._pending_close = None
             datagram = self._emit_packet([close_frame], flags, now)
             self.closed = True
             self._qlog(
@@ -347,10 +429,16 @@ class Connection:
             # 3a. The client's first datagram (the ClientHello) is padded to full size.
             pad_to = (
                 self.config.max_datagram_size
-                if self.is_client and not self._first_datagram_sent
+                if self.is_client
+                and not self._first_datagram_sent
+                and not self._handshake_done_emitted
                 else None
             )
-            flags = FLAG_HANDSHAKE if pad_to is not None else FLAG_ONE_RTT
+            flags = (
+                FLAG_HANDSHAKE
+                if (pad_to is not None or self.handshake.keys is None)
+                else FLAG_ONE_RTT
+            )
 
             # 3b. An ACK when one is due; ACK-only packets are not tracked by recovery.
             if self.ack_tracker.should_send_ack():
@@ -376,6 +464,7 @@ class Connection:
                 self.recovery.can_send(self.config.max_datagram_size) or probes_left > 0
             ):
                 # 3d. Stream data waits until the handshake completed (no 0-RTT).
+                flags = FLAG_ONE_RTT
                 frames.extend(self.streams.pop_frames(self._budget_left(frames, flags)))
 
             # 3e. A probe packet must be ack-eliciting: CRYPTO, else data, else PING.
@@ -441,7 +530,7 @@ class Connection:
             + varint_size(len(frame.data))
         )
         room = max_bytes - overhead
-        if room <= 0:
+        if room < 0 or (room == 0 and not frame.fin):
             return None
         if len(frame.data) <= room:
             return frame
@@ -468,6 +557,9 @@ class Connection:
             # An idle close is silent: no CONNECTION_CLOSE packet is queued.
             self._emit_close(ERR_IDLE_TIMEOUT, "idle timeout", now)
             return
+        recovery_deadline = self.recovery.next_timeout()
+        if recovery_deadline is None or now < recovery_deadline:
+            return
         self._route_lost(self.recovery.on_timeout(now), now)
         self._sync_recovery_stats()
         self._emit_metrics(now)
@@ -487,12 +579,17 @@ class Connection:
         return self.events.popleft()
 
     def open_stream(self) -> int:
+        """Allocate and return the next local bidirectional stream id."""
         return self.streams.open_stream()
 
     def send(self, stream_id: int, data: bytes, fin: bool = False) -> None:
+        """Queue outgoing stream bytes (and optional FIN) on ``stream_id``."""
         self.streams.write(stream_id, data, fin)
 
     def close(self, error_code: int = 0, reason: str = "") -> None:
+        """Queue one CONNECTION_CLOSE frame to send on the next ``datagrams_to_send``."""
+        if error_code == ERR_IDLE_TIMEOUT:
+            raise ValueError("ERR_IDLE_TIMEOUT is local-only and cannot be sent")
         if self.closed or self._pending_close is not None:
             return
         self._pending_close = CloseFrame(error_code, reason)

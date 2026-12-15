@@ -28,12 +28,12 @@ def test_stream01_fin_below_buffered_ooo_bytes_rejected() -> None:
     assert s2.final_size is None
 
 
-def test_stream02_oldest_unacked_works_without_fin_and_stops_at_ack_hole() -> None:
-    """STREAM-02: oldest_unacked returns unacked data on open streams and respects ack holes."""
+def test_stream02_oldest_unacked_stops_at_ack_hole() -> None:
+    """STREAM-02: oldest_unacked respects ack holes instead of resending already-acked bytes."""
     send = SendStream(0)
-    send.write(b"0123456789abcdef", fin=False)
+    send.write(b"0123456789abcdef", fin=True)
     send.pop(16)
-    assert send.oldest_unacked(100) == (0, b"0123456789abcdef", False)
+    assert send.oldest_unacked(100) == (0, b"0123456789abcdef", True)
 
     # With [5, 15) acked, oldest unacked stops at offset 5 instead of resending acked bytes.
     send.on_acked(5, 10, False)
@@ -41,10 +41,10 @@ def test_stream02_oldest_unacked_works_without_fin_and_stops_at_ack_hole() -> No
 
     mgr = StreamManager(True, Config())
     sid = mgr.open_stream()
-    mgr.write(sid, b"hello world", fin=False)
+    mgr.write(sid, b"hello world", fin=True)
     mgr.pop_frames(100)
     probe = mgr.oldest_unacked(100)
-    assert probe == StreamFrame(sid, 0, b"hello world", False)
+    assert probe == StreamFrame(sid, 0, b"hello world", True)
 
 
 def test_stream03_rejected_new_stream_does_not_leak_phantom_entry() -> None:

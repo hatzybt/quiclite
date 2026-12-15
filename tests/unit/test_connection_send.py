@@ -72,9 +72,9 @@ def test_queued_crypto_goes_in_a_padded_handshake_packet() -> None:
 
 def test_pn_increases_by_one_for_each_packet() -> None:
     conn = _conn()
-    conn.receive_datagram(_packet([PingFrame()], pn=0), 1.0)
+    conn.receive_datagram(_packet([PingFrame()], pn=0, cid=conn.cid), 1.0)
     first = conn.datagrams_to_send(1.0)
-    conn.receive_datagram(_packet([PingFrame()], pn=1), 2.0)
+    conn.receive_datagram(_packet([PingFrame()], pn=1, cid=conn.cid), 2.0)
     second = conn.datagrams_to_send(2.0)
 
     assert [decode_packet(d)[0].pn for d in first + second] == [0, 1]

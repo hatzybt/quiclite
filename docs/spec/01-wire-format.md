@@ -20,10 +20,10 @@ First byte's top 2 bits give the length: `00` = 1 byte (max 63), `01` = 2 bytes 
 | --- | --- | --- |
 | 0 | flags | `0x01` = HANDSHAKE (plaintext payload), `0x02` = ONE_RTT (payload sealed, unless `Config.encrypt` is False). Any other value -> `DecodeError`. |
 | 1..8 | connection id (CID) | 8 bytes. The client picks it with `rng.randbytes(8)`; the server uses the same CID for the whole connection. |
-| 9..16 | packet number (pn) | unsigned 64-bit, big-endian. One counter per direction for the whole connection, starts at 0, +1 per packet, never reused. |
+| 9..16 | packet number (pn) | 8-byte unsigned big-endian integer in `0 <= pn < 2**62` (matches ACK varint domain and RFC 9000 §12.3; ADR 0009). Values `>= 2**62` -> `DecodeError`. One counter per direction for the whole connection, starts at 0, +1 per packet, never reused. |
 
 `HEADER_LEN = 17`. `encode_header(Header) -> bytes`. `encode_packet(header, payload) = encode_header(header) + payload`.
-`decode_packet(data) -> (Header, body)`; data shorter than 17 bytes or bad flags -> `DecodeError`.
+`decode_packet(data) -> (Header, body)`; data shorter than 17 bytes, bad flags, or `pn >= 2**62` -> `DecodeError`.
 
 ## 4. Sealing (ONE_RTT packets)
 - Cipher: AES-128-GCM. Key and IV come from the key schedule (see `03-algorithms.md` section 2).

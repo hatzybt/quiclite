@@ -12,7 +12,7 @@ FLAG_HANDSHAKE = 0x01
 FLAG_ONE_RTT = 0x02
 
 _VALID_FLAGS = (FLAG_HANDSHAKE, FLAG_ONE_RTT)
-_MAX_PN = (1 << 64) - 1
+_MAX_PN = (1 << 62) - 1  # ADR 0009: matches ACK varint domain and RFC 9000 §12.3
 
 
 @dataclass(frozen=True)
@@ -49,4 +49,6 @@ def decode_packet(data: bytes) -> tuple[Header, bytes]:
         raise DecodeError(f"invalid flags: {flags:#04x}")
     cid = data[1 : 1 + CID_LEN]
     pn = int.from_bytes(data[1 + CID_LEN : HEADER_LEN], "big")
+    if pn > _MAX_PN:
+        raise DecodeError(f"packet number out of range: {pn}")
     return Header(flags=flags, cid=cid, pn=pn), data[HEADER_LEN:]

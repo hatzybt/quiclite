@@ -56,13 +56,11 @@ def _handshake_pair(
 
 
 def test_wire01_high_pn_packet_dropped_without_crashing_ack_encoder() -> None:
-    """WIRE-01: unauthenticated HANDSHAKE packet with pn >= 2^62 must not crash send path."""
+    """WIRE-01 / ADR 0009: raw HANDSHAKE packet with pn >= 2^62 is rejected as DecodeError."""
     server = Connection(False, Config(encrypt=True), random.Random(2), 0.0)
     for bad_pn in (1 << 62, (1 << 64) - 1):
-        pkt = encode_packet(
-            Header(FLAG_HANDSHAKE, b"\xaa" * 8, bad_pn), encode_frames([PingFrame()])
-        )
-        server.receive_datagram(pkt, 0.1)
+        raw_hdr = bytes((FLAG_HANDSHAKE,)) + b"\xaa" * 8 + bad_pn.to_bytes(8, "big")
+        server.receive_datagram(raw_hdr + encode_frames([PingFrame()]), 0.1)
     assert server.stats["decode_errors"] == 2
     assert server.datagrams_to_send(0.2) == []
 

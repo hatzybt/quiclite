@@ -36,8 +36,8 @@ def test_packet_round_trip() -> None:
 
 
 def test_max_packet_number_round_trip() -> None:
-    """pn 2**64 - 1 is the largest value and must survive a round trip."""
-    header = Header(flags=0x02, cid=VALID_CID, pn=2**64 - 1)
+    """pn 2**62 - 1 is the largest valid value (ADR 0009) and must survive a round trip."""
+    header = Header(flags=0x02, cid=VALID_CID, pn=2**62 - 1)
     assert decode_packet(encode_packet(header, b"x")) == (header, b"x")
 
 
@@ -70,8 +70,16 @@ def test_encode_header_rejects_wrong_cid_length(cid: bytes) -> None:
         encode_header(Header(flags=0x02, cid=cid, pn=0))
 
 
-@pytest.mark.parametrize("pn", [-1, 2**64])
+@pytest.mark.parametrize("pn", [-1, 2**62, 2**64 - 1, 2**64])
 def test_encode_header_rejects_packet_number_out_of_range(pn: int) -> None:
-    """The pn is an unsigned 64-bit number; -1 and 2**64 do not fit."""
+    """Valid pn is 0 <= pn < 2**62 (ADR 0009); values outside raise ValueError."""
     with pytest.raises(ValueError):
         encode_header(Header(flags=0x02, cid=VALID_CID, pn=pn))
+
+
+@pytest.mark.parametrize("pn", [2**62, 2**64 - 1])
+def test_decode_packet_rejects_packet_number_above_62_bits(pn: int) -> None:
+    """Wire packets with pn >= 2**62 raise DecodeError (ADR 0009)."""
+    raw = b"\x02" + VALID_CID + pn.to_bytes(8, "big") + b"\x01"
+    with pytest.raises(DecodeError):
+        decode_packet(raw)

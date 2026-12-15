@@ -4117,3 +4117,37 @@ _Finished: 2026-12-15 14:28:09_
    whole point of experiment E5.
 
 ---
+
+## E-W7-01 - Demo UI (8 progress bars per transport)
+_Finished: 2026-12-15 19:40:00_
+
+**Files**
+- tools/apps/demo.py: the demo (Rich terminal UI with `--tui`; since commit ec6bf6a the default is the Web GUI from tools/gui/). NOTE: this file reached `main` through commits ec6bf6a, 7d08025 and a661a3d, which were made outside the task flow (no `e/E-W7-01` branch, no `E-W7-01:` commit). This closing session changed no code.
+- progress/journal/E-W7-01.md: this journal (closing session).
+- progress/status.json: written by the helper script.
+
+**What to do**
+1. Set up the environment and install the optional `rich` extra. Why: only the terminal UI needs `rich`; the Web GUI uses the standard library only.
+   ```
+   python -m venv .venv && source .venv/bin/activate
+   python -m pip install -e '.[dev,demo]'
+   ```
+   Expected: pip finishes without errors.
+2. Read the help. Why: it documents every option and the keys.
+   ```
+   python tools/apps/demo.py --help
+   ```
+   Expected: exit code 0 and a last paragraph that starts with `Keys (terminal UI): d = inject one drop`.
+3. Rehearse the terminal UI for 10 seconds without root. Why: `--sim` runs QUIC-lite inside the simulator (tools/sim) and TCP on loopback, so no netem is needed.
+   ```
+   timeout 10 python tools/apps/demo.py --tui --sim; echo "exit=$?"
+   ```
+   Expected: two panels with 8 bars each (in a real terminal) or one stream table per second (when the output is piped), then `exit=124` because `timeout` stopped it. Run it in a real terminal and press `d`: the QUIC-lite panel reports one dropped packet.
+4. Try the default Web GUI. Why: this is what the team presents now.
+   ```
+   python tools/apps/demo.py --sim
+   ```
+   Expected: `QUIC-lite Demo GUI running at http://127.0.0.1:8765/`; open it in a browser; press Ctrl-C to stop.
+Key idea of the code (tools/apps/demo.py): `QuicPanel` drives a real QUIC-lite `Connection` pair through the virtual-clock simulator and arms `bench.drop_hook.DropHook` when you press `d`. `TcpPanel` runs the real TLS baseline from tools/tcp_baseline/single_mux.py on loopback. `Counters` counts delivered messages per stream, and `render`/`_bars` turn the counts into 8 progress bars per side. `Keys` reads single key presses with termios cbreak mode when stdin is a terminal.
+
+---

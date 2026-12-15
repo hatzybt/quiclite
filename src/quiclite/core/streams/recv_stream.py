@@ -35,15 +35,32 @@ class RecvStream:
 
     def read(self) -> tuple[bytes, bool]:
         """Return contiguous bytes from read_offset and the FIN flag exactly once."""
-        chunks: list[bytes] = []
-        while self._segments:
-            seg_start, seg_data = self._segments[0]
-            if seg_start != self.read_offset:
-                break
-            chunks.append(seg_data)
-            self.read_offset += len(seg_data)
-            self._segments.pop(0)
-        data = b"".join(chunks)
+        if not self._segments:
+            # Nothing buffered: the old code still built a list and joined it on every
+            # call, and read() runs once per stream per packet (task B-W6-01).
+            if (
+                self.final_size is not None
+                and self.read_offset == self.final_size
+                and not self._fin_delivered
+            ):
+                self._fin_delivered = True
+                return (b"", True)
+            return (b"", False)
+        if len(self._segments) == 1 and self._segments[0][0] == self.read_offset:
+            # One contiguous segment is the common case (in-order traffic): take it as it
+            # is, without building a list of chunks and joining it (task B-W6-01).
+            data = self._segments.pop(0)[1]
+            self.read_offset += len(data)
+        else:
+            chunks: list[bytes] = []
+            while self._segments:
+                seg_start, seg_data = self._segments[0]
+                if seg_start != self.read_offset:
+                    break
+                chunks.append(seg_data)
+                self.read_offset += len(seg_data)
+                self._segments.pop(0)
+            data = b"".join(chunks)
         fin = False
         if (
             self.final_size is not None

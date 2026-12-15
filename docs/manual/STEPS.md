@@ -3557,3 +3557,80 @@ because the honest whole-run number does not move - the call counts show *why* t
 still right.
 
 ---
+
+## B-W6-01 - Profile streams under load
+_Finished: 2026-12-15 10:49:16_
+
+**Files**
+- `src/quiclite/core/streams/recv_stream.py`: `read()` now (a) returns `(b"", False)` - or
+  `(b"", True)` for the one-shot FIN - immediately when no segment is buffered, and (b) takes
+  the single contiguous segment directly instead of building a `chunks` list and joining it;
+  the old multi-segment loop is kept unchanged for the out-of-order case.
+- `docs/report/profile-notes-B.md`: new file with the baseline top-15 profile, both
+  optimisations with the real code, the experiment I reverted (and why), ten before/after
+  samples of `bench_streams.py`, and what is left for the next task.
+- `progress/journal/B-W6-01.md`: this journal.
+
+**What to do**
+1. See the benchmark rules first (the task's `Read:` file).
+   `sed -n '1,40p' docs/report/throughput-ceiling.md`
+   It gives the machine (AMD Ryzen 7 4800HS, CPython 3.14.10) and the rule that no benchmark
+   link may run above 50 % of row (e). This bench is single-process CPU work with no link, so
+   no rate applies - but the machine and the honesty rule do.
+
+2. Run the bench by hand to get the baseline.
+   ```bash
+   for i in 1 2 3 4 5; do python tests/unit/streams/bench_streams.py; done
+   ```
+   Expected: five lines `seconds: 0.0xx`. On this machine that is 0.029-0.043 s, i.e. about
+   30 ms for 20 MB, and the spread already tells you the wall clock is noisy here.
+
+3. Profile it and read the top 15.
+   ```bash
+   python -m cProfile -o /tmp/b.prof tests/unit/streams/bench_streams.py
+   python -c "import pstats; pstats.Stats('/tmp/b.prof').sort_stats('cumtime').print_stats(15)"
+   ```
+   Expected: `main` about 1.03 s cumulative, then `recv_stream.py:18(on_frame)` 0.33 s,
+   `recv_stream.py:36(read)` 0.26 s, `send_stream.py:71(pop)` 0.16 s,
+   `recv_stream.py:61(_store)` 0.15 s, each with **19,066** calls (one per frame). Everything
+   else in the list (`len`, `random.randbytes`, `importlib`) is not stream code.
+
+4. Add the empty-`read()` fast path in `src/quiclite/core/streams/recv_stream.py` (`read()`):
+   before touching `chunks`, return early when `self._segments` is empty - `(b"", True)` the
+   first time `read_offset == final_size`, otherwise `(b"", False)`. Keep `_fin_delivered` set
+   before returning so the FIN is still delivered exactly once.
+   ```bash
+   pytest tests/unit/streams -q     # expected: 60 passed
+   ```
+
+5. Add the single-segment fast path in the same function: when
+   `len(self._segments) == 1 and self._segments[0][0] == self.read_offset`, take
+   `self._segments.pop(0)[1]` as `data` and advance `read_offset`; otherwise run the old
+   `chunks` loop and `b"".join(chunks)`. Move the shared FIN block after both branches.
+   ```bash
+   pytest tests/unit/streams -q     # expected: 60 passed
+   ```
+   The stream tests cover the out-of-order and FIN cases (`test_recv_stream.py`,
+   `test_recv_stream_r2.py`, `test_manager_recv.py`), so a wrong refactor fails here.
+
+6. Measure the changed paths on their own (this is where a 30 ms bench cannot show much).
+   Empty `read()`, 200,000 calls: before ~0.0300-0.0421 s, after ~0.0168-0.0199 s.
+   One-segment `read()`, 200,000 calls: before 0.0992 s, after 0.0701 s
+   (the script is `/tmp/micro_recv.py` in the journal entry of this task).
+
+7. Measure the bench again, old against new in the same process and the same session:
+   run `bench_streams.main()` ten times in one driver with `PYTHONPATH=/tmp/baseB/src:.`
+   (old code from `HEAD`) and with `PYTHONPATH=:.` (new code).
+   Expected medians: **0.030008 s before, 0.028905 s after**; best 0.028215 s -> 0.027464 s.
+   Do not invent a smaller number - a 30 ms job on a loaded laptop moves by 10-40 %.
+
+8. Run the gate: `make check` -> ruff clean, mypy clean (22 files), `imports ok`,
+   `542 passed`, exit code 0.
+
+Why this order: the profile must come before the change (step 3 names the exact function and
+the 19,066 call count), each change must be proven by the module's own tests first (steps 4-5),
+and the before/after must be measured with the same script in both configurations (step 7) -
+otherwise the number says nothing. Step 6 exists because the whole bench is 30 ms, so
+per-call numbers are the only way to see what the change really saved.
+
+---

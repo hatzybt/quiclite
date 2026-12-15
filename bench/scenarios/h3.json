@@ -1,0 +1,15 @@
+{
+  "id": "H3",
+  "description": "Same matrix as H2 (loss 0, 0.5, 1, 2, 5 % x RTT 20, 50, 100 ms x streams 1, 4, 8, 16; 200 messages per stream; 30 runs per cell) against 8 parallel TLS connections: QUIC-lite p99 should stay close to parallel TCP because one connection is head-of-line free.",
+  "transports": ["quiclite", "tcp_parallel"],
+  "loss_percent": [0, 0.5, 1, 2, 5],
+  "rtt_ms": [20, 50, 100],
+  "streams": [1, 4, 8, 16],
+  "messages_per_stream": 200,
+  "message_bytes": 1024,
+  "interval_ms": 10,
+  "runs_per_cell": 30,
+  "link_mbit": 20,
+  "seed_base": 3001,
+  "assumptions": "The eight parallel connections are what tcp_parallel means; the runner opens one TLS connection per stream. Message size, interval and link rate as in H2, because the catalog only changes the TCP baseline."
+}

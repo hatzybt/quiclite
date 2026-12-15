@@ -1,0 +1,17 @@
+{
+  "id": "H1",
+  "description": "Single-drop demo: 8 streams, each sends a 16 KB message every 10 ms for 5 s; at t = 2 s drop exactly one packet carrying stream 0 data; RTT 50 ms. QUIC-lite drop via proxy; TCP drop via iptables -m statistic --mode nth.",
+  "transports": ["quiclite", "tcp_single"],
+  "loss_percent": [0],
+  "rtt_ms": [50],
+  "streams": [8],
+  "messages_per_stream": 500,
+  "message_bytes": 16384,
+  "interval_ms": 10,
+  "runs_per_cell": 30,
+  "link_mbit": 20,
+  "seed_base": 1001,
+  "drop_at_s": 2.0,
+  "drop_stream": 0,
+  "assumptions": "16 KB = 16384 bytes. 500 messages = 5 s at one message every 10 ms. The only loss is the injected drop, so loss_percent is 0. 30 runs per cell and 20 Mbit/s follow 'Rules for credible numbers'."
+}

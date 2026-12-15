@@ -1,0 +1,15 @@
+{
+  "id": "H4",
+  "description": "Time to first byte at RTT 100 ms: QUIC-lite should be about 1 RTT, TCP plus TLS 1.3 about 2 RTT. One stream, one message, no loss.",
+  "transports": ["quiclite", "tcp_single"],
+  "loss_percent": [0],
+  "rtt_ms": [100],
+  "streams": [1],
+  "messages_per_stream": 1,
+  "message_bytes": 1024,
+  "interval_ms": 0,
+  "runs_per_cell": 30,
+  "link_mbit": 20,
+  "seed_base": 4001,
+  "assumptions": "Time to first byte needs exactly one message, so messages_per_stream is 1 and interval_ms is 0 (nothing follows). The catalog fixes only the 100 ms RTT; the message is 1024 bytes so the measurement is handshake plus one small delivery."
+}

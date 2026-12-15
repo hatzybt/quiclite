@@ -1,0 +1,15 @@
+{
+  "id": "H2",
+  "description": "Latency matrix: loss 0, 0.5, 1, 2, 5 % x RTT 20, 50, 100 ms x streams 1, 4, 8, 16; 200 messages per stream; 30 runs per cell; p50, p95, p99. Compared against TCP on one connection (tcp_single).",
+  "transports": ["quiclite", "tcp_single"],
+  "loss_percent": [0, 0.5, 1, 2, 5],
+  "rtt_ms": [20, 50, 100],
+  "streams": [1, 4, 8, 16],
+  "messages_per_stream": 200,
+  "message_bytes": 1024,
+  "interval_ms": 10,
+  "runs_per_cell": 30,
+  "link_mbit": 20,
+  "seed_base": 2001,
+  "assumptions": "The catalog fixes the matrix, 200 messages per stream and 30 runs per cell but not the message size, the send interval or the link rate: 1024-byte messages keep the measurement about latency, 10 ms apart, on the 20 Mbit/s link the 'Rules for credible numbers' require."
+}

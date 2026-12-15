@@ -3725,3 +3725,75 @@ why - which is where the clamp shows up (step 5). Writing the document before st
 have produced "19 reductions, looks like a sawtooth", which is the opposite of the truth.
 
 ---
+
+## E-W6-01 - Scenario files for H1 to H5
+_Finished: 2026-12-15 11:47:21_
+
+**Files**
+- `bench/scenarios/h1.json`: the single-drop demo - 8 streams, 16384-byte message every 10 ms,
+  500 messages (5 s), RTT 50 ms, `drop_at_s` 2.0 on `drop_stream` 0, transports
+  `quiclite` + `tcp_single`.
+- `bench/scenarios/h2.json`: latency matrix - loss 0/0.5/1/2/5 %, RTT 20/50/100 ms, 1/4/8/16
+  streams, 200 messages per stream, **30 runs per cell**, against `tcp_single`.
+- `bench/scenarios/h3.json`: the same matrix against `tcp_parallel` (8 TLS connections), also
+  **30 runs per cell**.
+- `bench/scenarios/h4.json`: time to first byte - RTT 100 ms, one stream, one 1024-byte message.
+- `bench/scenarios/h5.json`: bulk goodput - `bytes` 50,000,000, loss 0/1/2 %, RTT 50 ms,
+  `tcp_congestion` `["reno", "cubic"]`.
+- `tests/sim/test_scenarios_valid.py`: new, 15 tests.
+- `progress/journal/E-W6-01.md`: this journal.
+
+**What to do**
+1. Read what the scenarios must contain.
+   `sed -n '/| H1 /,/| H6 /p' docs/spec/04-test-catalog.md`
+   `sed -n '/Rules for credible numbers/,/Presentation exhibits/p' docs/spec/00-original-plan.md`
+   Expected: the five rows (H1 single drop, H2/H3 matrix with "30 runs per cell", H4 TTFB at
+   100 ms, H5 50 MB at 0/1/2 % loss with reno and cubic) and the rules: link <= 20 Mbit/s,
+   fixed seeds, 30 runs per cell, discard a warm-up.
+
+2. Write the five files, one JSON object each, with the keys the task lists. Start from H1 and
+   copy the shape:
+   ```bash
+   cat bench/scenarios/h1.json
+   ```
+   Expected keys: `id`, `description`, `transports`, `loss_percent`, `rtt_ms`, `streams`,
+   `messages_per_stream`, `message_bytes`, `interval_ms`, `runs_per_cell`, `link_mbit`,
+   `seed_base`, plus `drop_at_s`/`drop_stream` in H1 and `bytes`/`tcp_congestion` in H5.
+   Copy the catalog numbers exactly: H1 `streams [8]`, `message_bytes 16384`,
+   `interval_ms 10`, `messages_per_stream 500`, `rtt_ms [50]`, drop at `2.0` on stream `0`;
+   H2/H3 `loss_percent [0, 0.5, 1, 2, 5]`, `rtt_ms [20, 50, 100]`, `streams [1, 4, 8, 16]`,
+   `messages_per_stream 200`, `runs_per_cell 30`; H4 `rtt_ms [100]`; H5 `bytes 50000000`,
+   `loss_percent [0, 1, 2]`, `tcp_congestion ["reno", "cubic"]`.
+   For every number the catalog does not give (message size for H2/H3, interval for H2/H3,
+   RTT for H5, run counts for H1/H4/H5) add it to the file's `assumptions` string instead of
+   leaving it unexplained.
+
+3. Check the JSON is valid before writing the test:
+   ```bash
+   for f in bench/scenarios/h*.json; do python -c "import json,sys; json.load(open('$f')); print('$f ok')"; done
+   ```
+   Expected: five lines `bench/scenarios/hN.json ok`.
+
+4. Write `tests/sim/test_scenarios_valid.py` with the checks from step 2 of the task: the files
+   parse, they have the keys above, and `runs_per_cell` is 30 for H2 and H3. Add the value
+   cross-checks (catalog numbers, H1 drop inside the run, H5 `bytes == messages * message_bytes`)
+   so a typo in a number fails the test too, not only a missing key.
+
+5. Run it:
+   `python scripts/agentkit.py run -- pytest tests/sim/test_scenarios_valid.py -q`
+   Expected: `...............` and 15 passed, exit code 0.
+   If a check fails, fix the JSON or the assertion - never delete the check. (My own first run
+   failed here: `drop_stream` is an id, `streams` is a list of counts; the fix is
+   `0 <= drop_stream < streams[0]`.)
+
+6. Run the whole gate:
+   `python scripts/agentkit.py run -- make check`
+   Expected: ruff `All checks passed!`, mypy `Success: no issues found in 22 source files`,
+   `imports ok`, `557 passed`, exit code 0.
+
+Why this order: the catalog has to be read first because every number must come from it (step 1),
+the files come before the test so the test has something to check (steps 2-3), the test turns the
+task's "parse + keys + 30 runs" requirement into something a machine verifies on every commit
+(step 4), and the full gate catches lint and type regressions in the rest of the repository.
+
+---

@@ -1,6 +1,6 @@
-# Progress report (generated 2026-12-15 11:15:27 - do not edit by hand)
+# Progress report (generated 2026-12-15 11:47:21 - do not edit by hand)
 
-**Overall: 95 / 116 required tasks done (81 %)**
+**Overall: 96 / 116 required tasks done (82 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
@@ -8,7 +8,7 @@
 | B | 15 | 0 | 0 | 2 |
 | C | 15 | 0 | 0 | 2 |
 | D | 12 | 0 | 0 | 2 |
-| E | 22 | 0 | 0 | 10 |
+| E | 23 | 0 | 0 | 9 |
 
 ## In progress
 - none
@@ -21,9 +21,10 @@
 - B: nothing ready
 - C: nothing ready
 - D: nothing ready
-- E: E-W6-01 - Scenario files for H1 to H5
+- E: E-W6-02 - Benchmark runner (human steps inside)
 
 ## Recently finished
+- E-W6-01 - Scenario files for H1 to H5 (2026-12-15 11:47:21)
 - C-W6-01 - Sawtooth evidence (C3) (2026-12-15 11:15:27)
 - B-W6-01 - Profile streams under load (2026-12-15 10:49:16)
 - A-W6-02 - Remove hotspots found by profiling (2026-12-15 10:34:45)
@@ -38,4 +39,3 @@
 - D-W5-01 - R7 blackhole (2026-12-14 14:54:10)
 - C-W5-03 - R8 duplicates, reordering and spurious loss counting (2026-12-14 14:35:30)
 - C-W5-02 - R4 ACK loss (2026-12-14 10:47:15)
-- C-W5-01 - R5 tail loss and PTO timing (2026-12-14 10:42:02)

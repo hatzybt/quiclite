@@ -1,0 +1,17 @@
+{
+  "id": "H5",
+  "description": "Bulk goodput: 50 MB at 20 Mbit/s, loss 0, 1, 2 %; TCP with reno (TCP_CONGESTION per socket) and with the default CUBIC. Report honestly: kernel TCP will likely win on raw throughput, our claim is latency isolation, not speed.",
+  "transports": ["quiclite", "tcp_single"],
+  "loss_percent": [0, 1, 2],
+  "rtt_ms": [50],
+  "streams": [1],
+  "messages_per_stream": 1,
+  "message_bytes": 50000000,
+  "interval_ms": 0,
+  "runs_per_cell": 30,
+  "link_mbit": 20,
+  "seed_base": 5001,
+  "bytes": 50000000,
+  "tcp_congestion": ["reno", "cubic"],
+  "assumptions": "50 MB = 50,000,000 bytes. Bulk means one stream and one message of that size with no interval. The catalog does not give the RTT for H5: 50 ms matches the first end-to-end run (bench/results/first_run) so the numbers stay comparable. 30 runs per cell per 'Rules for credible numbers' even though one 50 MB run already takes about 20 s at 20 Mbit/s."
+}

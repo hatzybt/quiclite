@@ -228,6 +228,10 @@ CLIENT_IP = "10.99.0.1"
 SERVER_IP = "10.99.0.2"
 PORT = 4433
 TRANSFER_TIMEOUT = 300.0
+# ``--loopback`` runs the same client/server pair on 127.0.0.1 with no namespaces, so the
+# real path can be debugged by anyone: no root, no netem. It is a development aid, not a
+# measurement (the numbers have no emulated RTT or rate).
+LOOPBACK = False
 
 
 def _run(cmd: list[str], *, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -363,6 +367,27 @@ async def _child_server(cell_file: Path) -> None:
         await server.close()
 
 
+def _child_command(role: str, namespace: str, core: str, cell_file: Path) -> list[str]:
+    """How to start one side of a real run: inside its namespace and pinned to one core.
+
+    With ``--loopback`` the namespace and the pinning are dropped, so the same code can be
+    debugged as a normal user (and then fails for real reasons, not for permissions).
+    """
+    base = [
+        sys.executable,
+        str(Path(__file__)),
+        "--role",
+        role,
+        "--cell-file",
+        str(cell_file),
+        "--timeout",
+        str(TRANSFER_TIMEOUT),
+    ]
+    if LOOPBACK:
+        return [*base, "--loopback"]  # the child must use 127.0.0.1 as well
+    return ["ip", "netns", "exec", namespace, "taskset", "-c", core, *base]
+
+
 def _real_run(
     scenario: dict[str, Any], cell: dict[str, Any], seed: int, out: Path, cell_name: str, run: int
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -379,19 +404,17 @@ def _real_run(
     for suffix in ("-client.json", "-server.json", "-server-ready.json"):
         (out / f"{cell_name}-run{run:02d}{suffix}").unlink(missing_ok=True)
 
-    taskset_client = ["taskset", "-c", CLIENT_CORE]
-    taskset_server = ["taskset", "-c", SERVER_CORE]
+    server_cmd = _child_command("server", "qb", SERVER_CORE, cell_file)
+    client_cmd = _child_command("client", "qa", CLIENT_CORE, cell_file)
     server = subprocess.Popen(
-        ["ip", "netns", "exec", "qb", *taskset_server, sys.executable,
-         str(Path(__file__)), "--role", "server", "--cell-file", str(cell_file)],
-        cwd=REPO_ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        server_cmd, cwd=REPO_ROOT, text=True, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
     )
     try:
         _wait_for(out / f"{cell_name}-run{run:02d}-server-ready.json", 60.0)
         client = subprocess.Popen(
-            ["ip", "netns", "exec", "qa", *taskset_client, sys.executable,
-             str(Path(__file__)), "--role", "client", "--cell-file", str(cell_file)],
-            cwd=REPO_ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            client_cmd, cwd=REPO_ROOT, text=True, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
         )
         client_out = client.communicate(timeout=TRANSFER_TIMEOUT + 60)[0]
         if client.returncode != 0:
@@ -501,7 +524,7 @@ def run_scenario(
                 }
             )
             continue
-        if not sim:
+        if not sim and not LOOPBACK:
             summary["tc_commands"] = setup_namespaces(
                 cell["rtt_ms"], cell["loss_percent"], scenario["link_mbit"], out
             )
@@ -525,7 +548,7 @@ def run_scenario(
                         for row in latencies:
                             handle.write(json.dumps(row) + "\n")
         finally:
-            if not sim:
+            if not sim and not LOOPBACK:
                 teardown_namespaces()
 
         measured = all_runs if per_cell_runs < 2 else discard_warmup(all_runs)
@@ -561,9 +584,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, help="directory for the logs and meta.json")
     parser.add_argument("--sim", action="store_true", help="use the simulator (no root)")
     parser.add_argument("--runs", type=int, help="override runs per cell (default from the file)")
+    parser.add_argument(
+        "--loopback",
+        action="store_true",
+        help="debug the real path on 127.0.0.1 without namespaces (no emulated link)",
+    )
+    parser.add_argument("--timeout", type=float, help="seconds to wait for the peer (default 300)")
     parser.add_argument("--role", choices=("client", "server"), help=argparse.SUPPRESS)
     parser.add_argument("--cell-file", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+
+    global LOOPBACK, CLIENT_IP, SERVER_IP, TRANSFER_TIMEOUT
+    LOOPBACK = args.loopback
+    if LOOPBACK:
+        CLIENT_IP = SERVER_IP = "127.0.0.1"
+    if args.timeout is not None:
+        TRANSFER_TIMEOUT = args.timeout
 
     if args.role is not None:  # child process of a real run
         import asyncio
@@ -580,7 +616,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("give exactly one of --scenario or --all")
     if args.out is None:
         parser.error("--out is required")
-    if not args.sim:
+    if not args.sim and not LOOPBACK:
         import os
 
         if os.geteuid() != 0:

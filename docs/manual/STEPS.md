@@ -3993,3 +3993,60 @@ so a bug in the plotting stage shows up in the one-minute check and never needs 
 find. The README repeats every command, so a student with no AI can redo all of it by hand.
 
 ---
+
+## E-W6-05 - E5 man-in-the-middle demonstration
+_Finished: 2026-12-15 13:49:39_
+
+**Files**
+- tools/apps/mitm_demo.py: new. `run_mitm(seed, marker, max_time)` builds four simulator endpoints (real client, proxy-as-server, proxy-as-client, real server) on one `Scheduler` with four `SimLink`s, runs a small four-endpoint pump (the simulator `Simulation` drives exactly two), relays the plaintext across, and returns a `MitmResult` with the transcript, what the attacker saw, what each end received and the key fingerprints. `main()` prints the transcript (`--seed`, `--marker`, `--max-time`, `--quiet`).
+- tests/sim/test_e5_mitm.py: new. Three passing tests (attack succeeds for seeds 1/42/7, same seed replays the same attack, the transcript reports the attack) and one `pytest.mark.skip("pinning not implemented")` test for the pinned client.
+
+**What to do**
+No root, no network, about ten seconds.
+
+1. Run the attack and read the transcript:
+   ```
+   python tools/apps/mitm_demo.py
+   ```
+   Expected (numbers are fingerprints, so they may differ on another Python/cryptography
+   version, but the shape is always this):
+   ```
+   E5 man in the middle, simulator, seed 42, ... virtual seconds
+   1. the client sends a ClientHello with public key ...
+   2. the proxy keeps that handshake for itself and starts its own with the server,
+      so the server is given public key ... instead
+   3. the client finishes a handshake: its send key is ...
+      the server finishes another one: its receive key is ...
+      -> two different sessions, an attacker in the middle
+   ...
+   5. the attacker reads them in plaintext: SECRET-MARKER-do-not-leak
+   ...
+   verdict: UNPINNED handshake -> the attack succeeds; ...
+      completed=True
+   ```
+   Exit code 0 means the attack worked. Why: there is no signature in the handshake, so the
+   client cannot check who sent the ServerHello and the server cannot check the ClientHello.
+
+2. Run it twice with the same seed and compare: the fingerprints are identical, so a failing
+   run can always be reproduced from its seed.
+   ```
+   python tools/apps/mitm_demo.py --seed 7 --quiet     # prints: attack succeeded
+   ```
+
+3. Run the tests that guard it:
+   ```
+   python scripts/agentkit.py run -- pytest tests/sim/test_e5_mitm.py -v
+   ```
+   Expected: `5 passed, 1 skipped`, the skipped one being
+   `test_e5_pinned_client_rejects_the_mitm` with reason `pinning not implemented`.
+
+4. Read `tools/apps/mitm_demo.py` from the top: it says in plain words why the proxy has to
+   terminate both handshakes (the sealed ServerHello) and what would stop the attack (a pinned
+   Ed25519 key, task D-W6-01).
+
+Why it is built this way: the attack is four endpoints on one virtual clock, so it needs its own
+small pump instead of `tools/sim/runner.Simulation` (which drives exactly two). The demo is a
+library (`run_mitm`) plus a `main()`, so the test and the presentation use exactly the same code
+path - if the transcript is wrong, the test fails too.
+
+---

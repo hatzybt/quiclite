@@ -17,6 +17,8 @@ _MAX_PN = (1 << 64) - 1
 
 @dataclass(frozen=True)
 class Header:
+    """Fixed 17-byte packet header (flags, connection ID, packet number)."""
+
     flags: int
     cid: bytes
     pn: int

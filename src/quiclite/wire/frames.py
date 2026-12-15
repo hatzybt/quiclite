@@ -10,6 +10,8 @@ from quiclite.wire.varint import decode_varint, encode_varint, varint_size
 
 @dataclass(frozen=True)
 class StreamFrame:
+    """Application bytes carried on one bidirectional stream."""
+
     stream_id: int
     offset: int
     data: bytes
@@ -18,6 +20,8 @@ class StreamFrame:
 
 @dataclass(frozen=True)
 class AckFrame:
+    """Acknowledged packet number ranges, newest first."""
+
     largest: int
     delay_us: int
     ranges: tuple[tuple[int, int], ...]  # (start, end) inclusive, newest first
@@ -25,23 +29,31 @@ class AckFrame:
 
 @dataclass(frozen=True)
 class CryptoFrame:
+    """Handshake payload bytes at a stream offset."""
+
     offset: int
     data: bytes
 
 
 @dataclass(frozen=True)
 class CloseFrame:
+    """Connection close signal with error code and UTF-8 reason."""
+
     error_code: int
     reason: str = ""
 
 
 @dataclass(frozen=True)
 class PingFrame:
+    """Ack-eliciting keepalive or probe frame."""
+
     pass
 
 
 @dataclass(frozen=True)
 class PaddingFrame:
+    """Zero-byte padding used to reach a target datagram size."""
+
     length: int = 1
 
 
@@ -221,4 +233,5 @@ def is_ack_eliciting(frame: Frame) -> bool:
 
 
 def encode_frames(frames: Sequence[Frame]) -> bytes:
+    """Encode a sequence of frames back-to-back into wire bytes."""
     return b"".join(encode_frame(f) for f in frames)

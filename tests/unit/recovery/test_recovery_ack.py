@@ -68,3 +68,32 @@ def test_can_send_returns_true_until_congestion_control_is_connected() -> None:
     recovery = Recovery(Config())
     assert recovery.can_send(1200) is True
     assert recovery.can_send(12000) is True
+
+
+def test_ack_with_no_ranges_covers_nothing_and_does_not_crash() -> None:
+    """An ACK built without ranges must not raise in spurious-loss accounting.
+
+    ``_count_spurious`` used to index ``ack.ranges[-1]`` unconditionally. The ACK codec
+    guarantees 1..64 ranges (spec 01 section 5), but a directly built AckFrame can be
+    empty, and that raised IndexError as soon as any loss had been recorded.
+    """
+    recovery = Recovery(Config())
+    for pn in range(5):
+        recovery.on_packet_sent(pn, now=0.0, size=1200, ack_eliciting=True, frames=[])
+    # Acking only pn 4 puts pn 0 and 1 past the packet threshold, so lost_pns is not empty.
+    assert recovery.on_ack_received(AckFrame(4, 0, ((4, 4),)), now=0.1).lost
+
+    result = recovery.on_ack_received(AckFrame(0, 0, ()), now=0.2)
+    assert result.acked == []
+    assert result.lost == []
+    assert recovery.spurious_losses == 0
+    assert recovery.bytes_in_flight == 2 * 1200  # pn 2 and 3 are still stored
+
+
+def test_ack_with_no_ranges_acks_nothing() -> None:
+    """The same guard on an empty flight: nothing becomes acked or lost."""
+    recovery = Recovery(Config())
+    recovery.on_packet_sent(0, now=0.0, size=1200, ack_eliciting=True, frames=[])
+
+    assert recovery.on_ack_received(AckFrame(0, 0, ()), now=0.1).acked == []
+    assert recovery.bytes_in_flight == 1200

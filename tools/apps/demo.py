@@ -57,12 +57,21 @@ for _path in (REPO_ROOT / "src", REPO_ROOT):
     if str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
 
-from rich.console import Console, Group  # noqa: E402
-from rich.live import Live  # noqa: E402
-from rich.panel import Panel  # noqa: E402
-from rich.progress_bar import ProgressBar  # noqa: E402
-from rich.table import Table  # noqa: E402
-from rich.text import Text  # noqa: E402
+try:  # the terminal (--tui) view is the only part of the demo that needs the optional
+    # `demo` extra. The Web GUI, `--help` and the stream panels are stdlib-only, so a
+    # missing `rich` must not stop them: `pip install -e ".[dev]"` (CI) has no rich.
+    from rich.console import Console, Group  # noqa: E402
+    from rich.live import Live  # noqa: E402
+    from rich.panel import Panel  # noqa: E402
+    from rich.progress_bar import ProgressBar  # noqa: E402
+    from rich.table import Table  # noqa: E402
+    from rich.text import Text  # noqa: E402
+except ImportError:  # pragma: no cover - exercised in CI, which installs only [dev]
+    RICH_ERROR: str | None = (
+        "the terminal UI (--tui) needs the 'demo' extra: python -m pip install -e '.[demo]'"
+    )
+else:
+    RICH_ERROR = None
 
 from bench.drop_hook import DropHook  # noqa: E402
 from quiclite.core.connection import Connection  # noqa: E402
@@ -511,14 +520,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Command line. Launches the Web GUI by default; pass ``--tui`` for the Rich terminal UI."""
     parser = argparse.ArgumentParser(
         description="Live QUIC-lite presentation demo (Web GUI by default; --tui for terminal).",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
-            "Keys: d = inject one drop (QUIC-lite via the drop hook, TCP via --drop-cmd or "
-            "userspace stall proxy), Space = pause/resume, r = reset, 1-5 = switch tabs, "
-            "t = projector light/dark theme, q = quit (--tui). --sim needs no root."
+            "Keys (terminal UI): d = inject one drop (QUIC-lite via the drop hook, TCP via\n"
+            "--drop-cmd or the userspace stall proxy), q = quit. The Web GUI uses d, Space\n"
+            "(pause/resume), r (reset), 1-5 (tabs) and t (theme). --sim needs no root.\n"
         ),
     )
     parser.add_argument(
-        "--tui", action="store_true", help="use the legacy Rich terminal UI instead of the Web GUI"
+        "--tui", action="store_true", help="use the Rich terminal UI instead of the Web GUI"
     )
     parser.add_argument("--host", default="127.0.0.1", help="Web GUI bind host (default 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8765, help="Web GUI bind port (default 8765)")
@@ -580,6 +590,11 @@ def main(argv: list[str] | None = None) -> int:
             )
         except KeyboardInterrupt:
             return 0
+
+    if RICH_ERROR is not None:
+        # The Web GUI (the default) needs no extra dependency; only --tui does.
+        print(RICH_ERROR, file=sys.stderr)
+        return 2
 
     console = Console()
     try:

@@ -147,6 +147,11 @@ class Recovery:
         """
         if not self.lost_pns or self._lost_min is None or self._lost_max is None:
             return
+        if not ack.ranges:
+            # The decoder guarantees 1..64 ranges (spec 01 section 5), but callers may
+            # hand Recovery a frame built directly (tests, fuzzers). An ACK with no
+            # ranges covers no pn, so it cannot mark any loss spurious.
+            return
         if ack.largest < self._lost_min or ack.ranges[-1][0] > self._lost_max:
             return
         still_lost: deque[int] = deque(maxlen=MAX_LOST_PNS)

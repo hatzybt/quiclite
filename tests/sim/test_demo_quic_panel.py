@@ -6,10 +6,15 @@ pass queued another round of messages into the send buffer until the process ran
 memory. These tests pin the two properties that broke: ``advance`` terminates (the
 ``timeout`` marker turns a hang into a failure) and the simulator's per-run event lists
 are drained instead of retained.
+
+Nothing here needs ``rich``: the panels, the keys and ``--help`` are stdlib-only, and
+that is deliberate - CI installs only the ``dev`` extra, which has no ``rich``.
 """
 from __future__ import annotations
 
+import subprocess
 import sys
+from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
 import pytest
@@ -17,6 +22,8 @@ import pytest
 import tools.apps.demo as demo
 from tools.apps.demo import Keys, QuicPanel
 from tools.sim.clock import Scheduler
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _panel() -> QuicPanel:
@@ -107,3 +114,52 @@ def test_has_root_is_false_without_geteuid(monkeypatch: pytest.MonkeyPatch) -> N
     """Windows has no uid: the demo's root check must answer False, not crash."""
     monkeypatch.delattr(demo.os, "geteuid")
     assert demo._has_root() is False
+
+
+# ---------------------------------------------------------------------------
+# `rich` is optional: --help and the Web GUI must work without it (CI has no rich)
+# ---------------------------------------------------------------------------
+
+
+def _run_without_rich(*args: str) -> subprocess.CompletedProcess[str]:
+    """Run ``demo.py`` in a fresh interpreter whose ``rich`` import fails.
+
+    A child process, not a monkeypatch: this checks what CI really sees (``rich`` truly
+    absent, so even ``sys.modules`` tricks would not be enough), including the module's
+    import order and its friendly error message.
+    """
+    blocker = (
+        "import runpy, sys\n"
+        "sys.modules['rich'] = None  # makes `import rich.*` raise ImportError\n"
+        # `python -c <code> <script> <args...>`: argv[0] is '-c', so the script is argv[1].
+        "path, *flags = sys.argv[1:]\n"
+        "sys.argv = ['demo.py', *flags]\n"
+        "runpy.run_path(path, run_name='__main__')\n"
+    )
+    return subprocess.run(
+        [sys.executable, "-c", blocker, str(REPO_ROOT / "tools" / "apps" / "demo.py"), *args],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+
+
+def test_help_works_without_rich() -> None:
+    """``--help`` documents the flags even when the optional `demo` extra is missing."""
+    res = _run_without_rich("--help")
+
+    assert res.returncode == 0, res.stderr
+    assert "--tui" in res.stdout
+    assert "--port" in res.stdout
+    assert "--sim" in res.stdout
+
+
+def test_tui_without_rich_explains_the_missing_extra() -> None:
+    """Asking for --tui without `rich` fails with instructions, not a traceback."""
+    res = _run_without_rich("--tui", "--sim", "--duration", "1")
+
+    assert res.returncode == 2
+    assert "demo" in res.stderr and "pip install" in res.stderr
+    assert "Traceback" not in res.stderr
+

@@ -375,6 +375,19 @@ Steps:
 3. Write docs/manual/02-clean-clone.md: the exact commands, the expected last line of each, and the time each took.
 Done when: `python scripts/agentkit.py run -- test -s docs/manual/02-clean-clone.md` exits 0 and the journal shows a successful `make check` from the clean clone.
 
+### A-W7-80 - Debug and tech-debt audit
+Depends on: E-W7-01
+Files: progress/audit/INDEX.md, progress/audit/*.md
+Read: docs/spec/01-wire-format.md, docs/spec/02-contracts.md, docs/spec/03-algorithms.md, docs/adr/0002-*.md to docs/adr/0011-*.md, docs/agent/03-coding-rules.md
+Steps:
+1. Record the baseline with `run --`: `make check` (must be green before auditing).
+2. Spec-conformance review of src/quiclite (wire, core, io), tools/, bench/, tests/ against specs 01-03 and ADRs 0002-0011. Also look for weak or always-true tests and for 03-coding-rules violations.
+3. Probes, kept outside the repo: hypothesis fuzzing of every wire codec (2,000 examples each), `run -- python tools/soak.py --start 1000 --seeds 1000` (new seeds), and edge-case connection pairs. Each finding's file quotes its probe code in full so a student can rerun it.
+4. One file per finding: progress/audit/AUD-NN.md with severity (S1 wrong results or crash, S2 spec deviation or hidden bug, S3 debt that puts the demo or report at risk, S4 structure to fix after week 8), owner role, file:line, spec reference, evidence (exact command and real output), and a fix written as a ready-to-paste task block.
+5. progress/audit/INDEX.md: a table of all findings sorted by severity, plus a short "process/traceability debt" section.
+6. Change no code in src/, tools/, bench/ or tests/. Fixes become their own later tasks.
+Done when: `python scripts/agentkit.py run -- test -s progress/audit/INDEX.md` exits 0 and every AUD-NN.md listed in the index has an evidence section with a real recorded command.
+
 ### A-W7-99 - Gate G7
 Depends on: ALL-WEEK-7
 Files: progress/gates/G7.md

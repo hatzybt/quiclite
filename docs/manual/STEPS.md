@@ -3797,3 +3797,75 @@ task's "parse + keys + 30 runs" requirement into something a machine verifies on
 (step 4), and the full gate catches lint and type regressions in the rest of the repository.
 
 ---
+
+## E-W6-02 - Benchmark runner (human steps inside)
+_Finished: 2026-12-15 12:12:40_
+
+**Files**
+- `bench/stats.py`: new. `percentiles(values, qs)` (linear interpolation like numpy),
+  `median_iqr(values)` -> `(median, p25, p75)`, `discard_warmup(runs)` (drops the first run,
+  refuses a cell with only one run).
+- `bench/drop_hook.py`: new. `DropHook(drop_at_s, drop_stream)`: a qlog sink that remembers
+  `pn -> stream_ids` from `packet_sent` and a `tools.sim` link filter that drops the first
+  datagram at/after `drop_at_s` whose (unencrypted) packet number carried `drop_stream` data.
+- `bench/run.py`: new. CLI `--scenario/--all/--out/--sim/--runs`; sim mode on a rate-limited
+  `SimLink`, real mode through the qa/qb netem namespaces with `taskset` pinning and one child
+  process per side; per-run JSONL logs, `meta.json`, per-cell median/p25/p75/p50/p95/p99 and
+  per-stream p50/p99.
+- `tests/sim/test_bench_stats.py`: new, 9 tests for the stats helpers.
+- `progress/journal/E-W6-02.md`: this journal.
+
+**What to do**
+1. Read what the runner must produce.
+   `sed -n '1,40p' docs/spec/00-original-plan.md` (the "Rules for credible numbers" block) and
+   `cat bench/scenarios/h1.json`
+   Expected: link <= 20 Mbit/s, fixed seeds, 30 runs per cell, discard a warm-up, report median
+   and p25..p75; the scenario lists transports/loss/RTT/streams plus the H1 drop.
+
+2. Write `bench/stats.py` and test it with hand-made numbers first:
+   ```bash
+   python scripts/agentkit.py run -- pytest tests/sim/test_bench_stats.py
+   ```
+   Expected: `9 passed`. If a number disagrees, work it out on paper - for 1..10 the p50 is
+   (5+6)/2 = 5.5, and the position of p95 is 9*0.95 = 8.55 between 9 and 10, so 9.55.
+
+3. Write `bench/drop_hook.py`. The point to remember: payloads are sealed, so the datagram does
+   not say which stream it belongs to - but the sender's own qlog does. `on_qlog` stores
+   `pn -> stream_ids` from `packet_sent`; `filter(datagram, now)` decodes only the header
+   (`decode_packet`), looks the pn up, and returns `None` (drop) the first time a packet at or
+   after `drop_at_s` carried `drop_stream`.
+
+4. Write `bench/run.py` with the pieces in this order: `cells_of()` (the product), `_sim_run()`
+   (rate-limited `SimLink`, scheduled writes at `interval_ms`, latency = write time -> in-order
+   delivery time), `_real_run()` (netem namespaces + `taskset` + one child per side),
+   `_summarise()` (median/p25/p75/p50/p95/p99) and `run_scenario()` (JSONL + `meta.json`).
+
+5. Dry-run one scenario without root:
+   ```bash
+   python scripts/agentkit.py run -- python bench/run.py --scenario h1 --sim --out /tmp/h1_sim
+   ```
+   Expected: `H1-quiclite-l0-rtt50-s8: 4000 messages`, the `tcp_single` cell listed as skipped,
+   and `H1: 2 cells -> /tmp/h1_sim/h1`, exit code 0.
+
+6. Check the drop really happened:
+   `python -c "import json;m=json.load(open('/tmp/h1_sim/h1/meta.json'));print([c.get('drop') for c in m['cells']])"`
+   Expected: `[{'drop_at_s': 2.0, 'drop_stream': 0, 'dropped_pn': <number>, 'dropped_at_s': 2.0}, None]`
+   and, in `runs/H1-quiclite-l0-rtt50-s8-run00.jsonl`, one stream-0 message with a latency much
+   larger than the p50 (it waited for the retransmit).
+
+7. Confirm the real path refuses to run without root (it must not pretend):
+   `python bench/run.py --scenario h1 --out /tmp/h1_real` -> exit code 1 and the message
+   "real runs need root (netem namespaces) ...".
+
+8. Run the whole gate: `python scripts/agentkit.py run -- make check` -> ruff, mypy, imports ok,
+   `566 passed`, exit code 0.
+
+9. Ask the human to do the root runs (see the human steps above), then commit the `meta.json`
+   files they produce. Without them the report has no H1-H5 numbers.
+
+Why this order: the statistics come first because every later number is quoted through them and
+they are cheap to test by hand; the drop hook next because H1 is meaningless without a provable
+drop; the runner only last, and always through `--sim` first - a runner that only works with root
+cannot be tested at all by a student.
+
+---

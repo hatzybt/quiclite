@@ -4151,3 +4151,58 @@ _Finished: 2026-12-15 19:40:00_
 Key idea of the code (tools/apps/demo.py): `QuicPanel` drives a real QUIC-lite `Connection` pair through the virtual-clock simulator and arms `bench.drop_hook.DropHook` when you press `d`. `TcpPanel` runs the real TLS baseline from tools/tcp_baseline/single_mux.py on loopback. `Counters` counts delivered messages per stream, and `render`/`_bars` turn the counts into 8 progress bars per side. `Keys` reads single key presses with termios cbreak mode when stdin is a terminal.
 
 ---
+
+## A-W7-80 - Debug and tech-debt audit
+_Finished: 2026-12-15 20:06:33_
+
+**Files**
+- progress/audit/INDEX.md: audit summary, probe baseline table, severity-ranked table of all 12 findings, verified-clean list, and process/traceability debt section.
+- progress/audit/AUD-01.md: S1 — `bench/run.py` QUIC-lite 8x–16x send-rate mismatch vs TCP and H1 plot drop-line misalignment.
+- progress/audit/AUD-02.md: S1 — `bench/run.py` real-mode H4 (TTFB) omits handshake for both QUIC-lite and TCP+TLS 1.3.
+- progress/audit/AUD-03.md: S1 — `bench/run.py` H1 TCP `iptables` rule drops SYN (packet 0) and 2% of packets continuously.
+- progress/audit/AUD-04.md: S1 — `bench/run.py` QUIC-lite child loops busy-spin at 100% CPU after remote close; `single_mux.py` hangs on early server close.
+- progress/audit/AUD-05.md: S1 — `tools/apps/demo.py` `--tui` 14x message overcount, missing `Keys.__enter__()` on POSIX, ~23 s SIGTERM shutdown hang.
+- progress/audit/AUD-06.md: S1 — `src/quiclite/core/connection.py` permanent blackhole after handshake never idles out (PTO probes reset `_last_activity`).
+- progress/audit/AUD-07.md: S2 — `src/quiclite/core/connection.py` server emits 0-RTT `ONE_RTT` `STREAM` data and sealed probes before handshake completion.
+- progress/audit/AUD-08.md: S2 — `src/quiclite/core/streams/manager.py` never evicts finished streams, deadlocking sequential streams past `max_concurrent_streams`.
+- progress/audit/AUD-09.md: S2 — `src/quiclite/io/api.py` `connect(("localhost", port))` crashes with `ValueError` on hostname resolution.
+- progress/audit/AUD-10.md: S3 — `tools/soak.py` retains obsolete ADR-0006 workarounds and `Watched` misses oversized packets after packet 0.
+- progress/audit/AUD-11.md: S3 — test-suite blind spots (`test_codec_fuzz_r1.py` missing `@settings`, R4/R5/R7 `encrypt=False`, H5/C3 gaps) and fabricated GUI `MitmEngine` fields.
+- progress/audit/AUD-12.md: S4 — post-Week-8 structural debt (`tools/gui/engines.py` 1,879 L, `bench/run.py` 806 L, `tools/gui/server.py` 482 L, private `recovery._largest_sent_pn`).
+- progress/journal/A-W7-80.md: this journal.
+- progress/status.json, progress/PROGRESS.md, docs/manual/STEPS.md: updated by `agentkit.py`.
+- Zero files changed in `src/`, `tools/`, `bench/`, or `tests/`.
+
+**What to do**
+1. Confirm the repository starts green before auditing. Why: when tests already pass, hidden bugs must be hunted by reading against the specs and running targeted probes.
+   ```
+   source .venv/bin/activate
+   make check
+   ```
+   Expected: `ruff`, `mypy`, `imports ok`, and `673 passed`.
+2. Run 1,000 fresh soak seeds outside the default `0..999` range. Why: new seeds exercise different loss, reorder, and duplication patterns against C4 and deadlock invariants.
+   ```
+   python tools/soak.py --start 1000 --seeds 1000
+   ```
+   Expected: `0 failures out of 1000` (exit code 0).
+3. Reproduce any finding by copying the self-contained command from its `## Evidence` section in `progress/audit/AUD-01.md` through `progress/audit/AUD-12.md`. Why: each file quotes the full probe code so you need no extra scripts or AI tools. For example, to verify AUD-06 (permanent blackhole never idles out) or AUD-09 (`connect(("localhost", port))` crash):
+   ```
+   PYTHONPATH=. python -c '
+   import asyncio
+   from quiclite.io.api import connect, serve
+   async def run():
+       srv = await serve(("127.0.0.1", 0))
+       try:
+           await connect(("localhost", srv.addr[1]))
+       except Exception as exc:
+           print(type(exc).__name__, exc)
+       finally:
+           await srv.close()
+   asyncio.run(run())
+   '
+   ```
+   Expected: `ValueError Invalid address: must be None or ...`.
+4. Read `progress/audit/INDEX.md` from top to bottom. Why: S1 findings (`AUD-01`..`AUD-06`) affect benchmark validity, live demo accuracy, or permanent connection hangs and should be turned into fix tasks (one per session) before running `sudo make bench` or the live demo; S4 (`AUD-12`) waits until after Week 8.
+Key idea of this audit: every claim was traced line-by-line against `docs/spec/01..04` and `docs/adr/0001..0011`, then verified by running a minimal reproducer against the real code (and one hypothesis—that SSE shutdown hung `GuiApp.close()`—was disproved by a probe and dropped). No code in `src/`, `tools/`, `bench/`, or `tests/` was edited so each fix stays isolated in its own task.
+
+---

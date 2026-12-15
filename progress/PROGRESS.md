@@ -1,10 +1,10 @@
-# Progress report (generated 2026-12-15 19:40:00 - do not edit by hand)
+# Progress report (generated 2026-12-15 20:06:33 - do not edit by hand)
 
-**Overall: 101 / 116 required tasks done (87 %)**
+**Overall: 102 / 117 required tasks done (87 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
-| A | 31 | 0 | 1 | 4 |
+| A | 32 | 0 | 1 | 4 |
 | B | 15 | 0 | 0 | 2 |
 | C | 15 | 0 | 0 | 2 |
 | D | 12 | 0 | 0 | 2 |
@@ -24,6 +24,7 @@
 - E: nothing ready
 
 ## Recently finished
+- A-W7-80 - Debug and tech-debt audit (2026-12-15 20:06:33)
 - E-W7-01 - Demo UI (8 progress bars per transport) (2026-12-15 19:40:00)
 - E-W6-05 - E5 man-in-the-middle demonstration (2026-12-15 13:49:39)
 - E-W6-04 - make bench regenerates everything (2026-12-15 13:40:07)
@@ -38,4 +39,3 @@
 - A-W5-80 - Oversized probe packets and CRYPTO after the handshake (2026-12-14 17:13:59)
 - E-W5-80 - Soak fixes from the E-W5-03 triage (2026-12-14 16:58:59)
 - E-W5-03 - Run the 1,000-seed soak and triage failures (2026-12-14 16:20:46)
-- E-W5-02 - Nightly CI soak (2026-12-14 15:27:28)

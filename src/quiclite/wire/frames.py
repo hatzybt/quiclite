@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from quiclite.wire.errors import DecodeError
-from quiclite.wire.varint import decode_varint, encode_varint
+from quiclite.wire.varint import decode_varint, encode_varint, varint_size
 
 
 @dataclass(frozen=True)
@@ -179,8 +179,40 @@ def decode_frames(buf: bytes) -> list[Frame]:
 
 
 def encoded_size(frame: Frame) -> int:
-    """Number of bytes encode_frame(frame) writes."""
-    return len(encode_frame(frame))
+    """Number of bytes encode_frame(frame) writes.
+
+    Computed arithmetically instead of ``len(encode_frame(frame))``: the send path asks
+    for the size of frames that are already in the packet, and encoding a STREAM frame
+    just to measure it copies the whole payload again (profiled in task A-W6-02).
+    """
+    if isinstance(frame, StreamFrame):
+        # type byte + stream id + offset + length + payload
+        return (
+            1
+            + varint_size(frame.stream_id)
+            + varint_size(frame.offset)
+            + varint_size(len(frame.data))
+            + len(frame.data)
+        )
+    if isinstance(frame, CryptoFrame):
+        return 1 + varint_size(frame.offset) + varint_size(len(frame.data)) + len(frame.data)
+    if isinstance(frame, CloseFrame):
+        reason_len = len(frame.reason.encode("utf-8"))
+        return 1 + varint_size(frame.error_code) + varint_size(reason_len) + reason_len
+    if isinstance(frame, PingFrame):
+        return 1
+    if isinstance(frame, PaddingFrame):
+        if frame.length < 0:
+            raise ValueError(f"padding length is negative: {frame.length}")
+        return frame.length
+    if isinstance(frame, AckFrame):
+        _validate_ack(frame)  # keeps the ValueError the encoder raises
+        size = 1 + varint_size(frame.largest) + varint_size(frame.delay_us)
+        size += varint_size(len(frame.ranges))
+        for start, end in frame.ranges:
+            size += varint_size(start) + varint_size(end)
+        return size
+    raise TypeError(f"not a frame: {type(frame).__name__}")
 
 
 def is_ack_eliciting(frame: Frame) -> bool:

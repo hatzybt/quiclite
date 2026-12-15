@@ -48,7 +48,6 @@ from quiclite.wire.header import (
     Header,
     decode_packet,
     encode_header,
-    encode_packet,
 )
 from quiclite.wire.varint import varint_size
 
@@ -175,7 +174,9 @@ class Connection:
             body = self.handshake.keys.seal(header_bytes, self.pn, plaintext)
         else:
             body = plaintext
-        datagram = encode_packet(header, body)
+        # ``encode_packet`` would call ``encode_header`` a second time; the bytes above are
+        # already exactly that (profiled in task A-W6-02: 34.5k packets, header twice).
+        datagram = header_bytes + body
 
         pn = self.pn
         self.pn += 1

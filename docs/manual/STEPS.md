@@ -3439,3 +3439,121 @@ print(Counter(e['data']['reason'] for e in events if e['name'] == 'packet_lost')
 ````
 
 ---
+
+## A-W6-02 - Remove hotspots found by profiling
+_Finished: 2026-12-15 10:34:45_
+
+**Files**
+- `src/quiclite/wire/frames.py`: `encoded_size` is now arithmetic per frame type instead of
+  `len(encode_frame(frame))`, so measuring a STREAM frame no longer copies its payload; it
+  keeps the old `ValueError` checks (negative padding, invalid ACK).
+- `src/quiclite/wire/varint.py`: `varint_size` is a range check plus threshold comparisons
+  instead of `len(encode_varint(n))`; `decode_varint` fast-paths the 1-byte form.
+- `src/quiclite/core/connection.py`: `_emit_packet` builds the datagram as
+  `header_bytes + body` instead of calling `encode_packet`, which encoded the header a
+  second time; the now unused import was removed.
+- `docs/report/profile-notes-A.md`: new file. The baseline top-15 profile, what each of the
+  three changes does (with the real code), the whole-transfer before/after, the per-function
+  micro-benchmark and the before/after profile, plus the finding that the remaining cost is
+  role C's `in_ranges`.
+- `progress/journal/A-W6-02.md`: this journal.
+
+**What to do**
+1. See the ceiling rules first (the task's `Read:` file).
+   `sed -n '1,40p' docs/report/throughput-ceiling.md`
+   It gives the machine (AMD Ryzen 7 4800HS, CPython 3.14.10) and the rule that no benchmark
+   link may run above 50 % of row (e). The profile below is a virtual-clock simulator run, so
+   no link rate is involved; the point is to use the same machine as the report and to write
+   real numbers only.
+
+2. Make a profile driver (outside the repository, so nothing extra is committed).
+   Put this in `/tmp/prof20.py`:
+   ```python
+   from tools.sim.scenario import run_transfer
+   result = run_transfer(seed=1, streams=1, nbytes=20_000_000, loss=0.0,
+                         max_time=900.0, idle_timeout=300.0)
+   print("ok", result.ok, "virtual", round(result.elapsed_virtual, 3))
+   ```
+   The task text says `pytest tests/sim/test_r3_bulk.py -k bulk`; that runs 25 cases
+   (4 MB x 4 streams) and takes about 15 minutes under `cProfile`, while this one 20 MB
+   single stream exercises the same code path in about 7 minutes.
+
+3. Profile it and read the top 15.
+   ```bash
+   python -m cProfile -o /tmp/a.prof /tmp/prof20.py
+   python -c "import pstats; pstats.Stats('/tmp/a.prof').sort_stats('cumtime').print_stats(15)"
+   ```
+   Expected on this machine: `134324113 function calls ... in 443.134 seconds`, and
+   `recovery/sent_packets.py:21(in_ranges)` on top with about 367 s cumulative. Everything
+   above `connection.py` in that list is simulator plumbing (`clock.pop_next`, `link.<lambda>`,
+   `scenario.receive_datagram`): the real work is the `in_ranges` line and, just below the
+   top 15, `frames.encode_frame` with 69,038 calls for 34,516 sent packets - that 2:1 ratio
+   is the bug you are about to remove.
+
+4. Measure the baseline time you will compare against (add `process_time` too, because the
+   wall clock on a loaded laptop moves by 10 %).
+   ```bash
+   python -c "
+   import time
+   from tools.sim.scenario import run_transfer
+   w = time.perf_counter(); p = time.process_time()
+   r = run_transfer(seed=1, streams=1, nbytes=20_000_000, loss=0.0, max_time=900.0, idle_timeout=300.0)
+   print('ok', r.ok, 'wall', round(time.perf_counter()-w, 2), 'cpu', round(time.process_time()-p, 2))
+   "
+   ```
+   Expected: `ok True ... wall ~60 ... cpu ~60` (this machine: 61.53 s and 61.59 s wall).
+
+5. Change 1 - `encoded_size` without encoding (`src/quiclite/wire/frames.py`).
+   Replace `return len(encode_frame(frame))` with the per-type arithmetic shown in
+   `docs/report/profile-notes-A.md` (STREAM, CRYPTO, CLOSE, PING, PADDING, ACK; keep the
+   `ValueError` for negative padding and `_validate_ack`, and `TypeError` otherwise).
+   Then:
+   ```bash
+   make test    # expected: 542 passed
+   ```
+   If anything fails, undo this change before touching anything else (rule: one change at a
+   time).
+
+6. Change 2 - `varint_size` and `decode_varint` (`src/quiclite/wire/varint.py`).
+   `varint_size` becomes `if n < 0 or n >= _MAX_VARINT: raise ValueError(...)`, then
+   `1 / 2 / 4 / 8` by threshold. `decode_varint` returns `buf[pos] & 0x3F, pos + 1` when the
+   length is 1. Run `make test` again (expected 542 passed).
+
+7. Change 3 - one header encoding per packet (`src/quiclite/core/connection.py`).
+   In `_emit_packet`, use `datagram = header_bytes + body` instead of
+   `encode_packet(header, body)`, and drop the now unused `encode_packet` import.
+   Run `make test` (expected 542 passed) - `tests/unit/wire` and `tests/sim` would catch a
+   wrong datagram layout immediately.
+
+8. Measure again, the same way as step 4, and in the same session:
+   ```bash
+   python -c "import time; from tools.sim.scenario import run_transfer
+   w=time.perf_counter(); p=time.process_time()
+   r=run_transfer(seed=1, streams=1, nbytes=20_000_000, loss=0.0, max_time=900.0, idle_timeout=300.0)
+   print('ok', r.ok, 'wall', round(time.perf_counter()-w,2), 'cpu', round(time.process_time()-p,2))"
+   ```
+   Expected: the same ~60 s as step 4. **Do not invent a smaller number.** To prove the
+   change did something, compare the functions directly (step 9) and the profile (step 10).
+
+9. Micro-benchmark the changed functions (this is where the gain shows):
+   `python /tmp/microbench.py` from `progress/journal/A-W6-02.md`'s recorded command -
+   expected `encoded_size` ~913 ns -> ~357 ns per call and `varint_size` ~194 ns -> ~103 ns.
+
+10. Re-profile and compare the call counts:
+    ```bash
+    python -m cProfile -o /tmp/a2.prof /tmp/prof20.py
+    python -c "import pstats; pstats.Stats('/tmp/a2.prof').sort_stats('cumtime').print_stats('frames|varint|_budget_left|_emit_packet', 12)"
+    ```
+    Expected: `encode_frame` **34,519** calls (was 69,038) and `encode_varint` **138,070**
+    (was 310,658); total 436.9 s vs 443.1 s.
+
+11. Run the gate before you finish: `make check` -> `ruff` clean, `mypy` clean (22 files),
+    `imports ok`, `542 passed`, exit code 0.
+
+Why this order: you must know the real hotspot before optimising (steps 1-3), you must have a
+before number before you can claim an after number (step 4), and you must prove each change
+separately (steps 5-7) so a failure can be undone without losing the others. Steps 9-10 exist
+because the honest whole-run number does not move - the call counts show *why* the change is
+still right.
+
+---

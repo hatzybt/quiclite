@@ -32,11 +32,27 @@ def decode_varint(buf: bytes, pos: int = 0) -> tuple[int, int]:
     end = pos + length
     if end > len(buf):
         raise DecodeError("truncated varint")
+    if length == 1:
+        # Common case (every small frame field): read the byte, drop the 2 prefix bits.
+        return buf[pos] & 0x3F, end
     raw = int.from_bytes(buf[pos:end], "big")
     # Remove the prefix bits; longer-than-needed forms are accepted on purpose.
     return raw & ((1 << (8 * length - 2)) - 1), end
 
 
 def varint_size(n: int) -> int:
-    """Return how many bytes encode_varint(n) would write."""
-    return len(encode_varint(n))
+    """Return how many bytes encode_varint(n) would write.
+
+    A comparison per form instead of ``len(encode_varint(n))``: the send path asks this
+    for every frame it measures, and building the bytes just to count them was 310k
+    throw-away objects in a 20 MB transfer (task A-W6-02).
+    """
+    if n < 0 or n >= _MAX_VARINT:  # same range check as encode_varint
+        raise ValueError(f"varint out of range: {n}")
+    if n < 1 << 6:
+        return 1
+    if n < 1 << 14:
+        return 2
+    if n < 1 << 30:
+        return 4
+    return 8

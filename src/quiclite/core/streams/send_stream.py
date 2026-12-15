@@ -41,11 +41,12 @@ def _remove_range(ranges: list[list[int]], start: int, end: int) -> None:
 
 
 class SendStream:
-    """Send side of one stream: keeps all bytes, pending ranges, acked ranges and the FIN."""
+    """Send side of one stream: keeps unacked bytes, pending ranges, acked ranges and the FIN."""
 
     def __init__(self, stream_id: int) -> None:
         self.stream_id = stream_id
         self._data = bytearray()
+        self._base_offset = 0
         self._pending: list[list[int]] = []
         self._acked: list[list[int]] = []
         self._final_size: int | None = None
@@ -56,12 +57,12 @@ class SendStream:
         """Append data; `fin=True` fixes the final size. Writing after the FIN is an error."""
         if self._final_size is not None:
             raise ValueError("cannot write after FIN")
-        offset = len(self._data)
+        offset = self._base_offset + len(self._data)
         if data:
             self._data.extend(data)
             _insert_range(self._pending, offset, offset + len(data))
         if fin:
-            self._final_size = len(self._data)
+            self._final_size = self._base_offset + len(self._data)
             self._fin_pending = True
 
     def has_pending(self) -> bool:
@@ -78,7 +79,9 @@ class SendStream:
             chunk_end = min(end, start + max_len)
             # A memoryview slice avoids the temporary bytearray that a plain
             # slice would create before the bytes copy.
-            data = memoryview(self._data)[start:chunk_end].tobytes()
+            rel_start = start - self._base_offset
+            rel_end = chunk_end - self._base_offset
+            data = memoryview(self._data)[rel_start:rel_end].tobytes()
             if chunk_end == end:
                 self._pending.pop(0)
             else:
@@ -99,6 +102,12 @@ class SendStream:
         if fin:
             self._fin_acked = True
             self._fin_pending = False
+        if self._acked and self._acked[0][0] == 0:
+            total_written = self._base_offset + len(self._data)
+            acked_prefix = min(self._acked[0][1], total_written)
+            if acked_prefix > self._base_offset:
+                del self._data[: acked_prefix - self._base_offset]
+                self._base_offset = acked_prefix
 
     def on_lost(self, offset: int, length: int, fin: bool) -> None:
         """Re-queue only the un-acked part of [offset, offset + length) and maybe the FIN."""
@@ -138,17 +147,24 @@ class SendStream:
         this only reads the acked/pending bookkeeping. A pending FIN after every
         byte is acked comes back as an empty frame at ``final_size``.
         """
-        if max_len <= 0 or self._final_size is None:
+        if max_len <= 0:
             return None
         position = 0
+        next_acked_start: int | None = None
         for start, end in self._acked:
             if start > position:
+                next_acked_start = start
                 break
             position = max(position, end)
-        if position < self._final_size:
-            end = min(self._final_size, position + max_len)
-            fin = end == self._final_size and not self._fin_acked
-            return (position, bytes(self._data[position:end]), fin)
-        if not self._fin_acked:
+        data_end = self._base_offset + len(self._data)
+        if next_acked_start is not None:
+            data_end = min(data_end, next_acked_start)
+        if position < data_end:
+            end = min(data_end, position + max_len)
+            fin = self._final_size is not None and end == self._final_size and not self._fin_acked
+            rel_start = position - self._base_offset
+            rel_end = end - self._base_offset
+            return (position, bytes(self._data[rel_start:rel_end]), fin)
+        if self._final_size is not None and not self._fin_acked:
             return (self._final_size, b"", True)
         return None

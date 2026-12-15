@@ -1,15 +1,25 @@
 """StreamManager: owns all streams of one connection (owner B)."""
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections.abc import Sequence
 from dataclasses import dataclass
 
 from quiclite.core.interfaces import Config
 from quiclite.core.streams.recv_stream import RecvStream
-from quiclite.core.streams.send_stream import SendStream
-from quiclite.wire.errors import ReceiveWindowExceeded
+from quiclite.core.streams.send_stream import SendStream, _insert_range, _remove_range
+from quiclite.wire.errors import ProtocolError, ReceiveWindowExceeded
 from quiclite.wire.frames import Frame, StreamFrame, encoded_size
 from quiclite.wire.varint import varint_size
+
+_MAX_STREAM_ID = (1 << 62) - 1
+
+
+def _is_valid_stream_id(stream_id: int) -> bool:
+    """True for client- or server-initiated bidirectional QUIC-lite stream ids (spec 01 §8)."""
+    return not isinstance(stream_id, bool) and 0 <= stream_id <= _MAX_STREAM_ID and (
+        stream_id % 4 in (0, 1)
+    )
 
 
 @dataclass
@@ -21,10 +31,13 @@ class _StreamState:
 
 
 class StreamManager:
+    """Owns all bidirectional streams, scheduling, and receive windows for one connection."""
+
     def __init__(self, is_client: bool, config: Config) -> None:
         self.is_client = is_client
         self.config = config
         self._streams: dict[int, _StreamState] = {}
+        self._total_buffered = 0
         self._next_stream_id = 0 if is_client else 1
         # Ranges already handed to the caller; a pending range overlapping one of
         # these is data being retransmitted (it was popped, then reported lost).
@@ -52,6 +65,9 @@ class StreamManager:
         return stream_id
 
     def write(self, stream_id: int, data: bytes, fin: bool = False) -> None:
+        """Queue outgoing bytes (and optional FIN) on ``stream_id``."""
+        if not _is_valid_stream_id(stream_id):
+            raise ValueError(f"invalid stream id: {stream_id}")
         self._get_or_create(stream_id).send.write(data, fin)
 
     def has_pending(self) -> bool:
@@ -76,21 +92,30 @@ class StreamManager:
         else:
             offset = send._final_size or 0
             available = 0
-        # Worst-case STREAM frame header (wire format section 5).
-        overhead = 1 + varint_size(stream_id) + varint_size(offset) + 2
-        budget = max_bytes - overhead
-        if budget <= 0:
-            return None
-        # A FIN-only frame has no data but still needs a positive pop length.
-        max_len = min(available, budget) if available > 0 else 1
-        if max_len <= 0:
-            return None
+        base_overhead = 1 + varint_size(stream_id) + varint_size(offset)
+        if available == 0:
+            # FIN-only frame encodes length=0 as a 1-byte varint.
+            if max_bytes < base_overhead + 1:
+                return None
+            max_len = 1
+        else:
+            # Worst-case 2-byte length varint for standard datagrams (spec 03 §5),
+            # refined when payload length needs a 4- or 8-byte varint (>= 16384).
+            budget = max_bytes - (base_overhead + 2)
+            if budget <= 0:
+                return None
+            max_len = min(available, budget)
+            len_varint = varint_size(max_len)
+            if len_varint > 2:
+                max_len = min(available, max_bytes - base_overhead - len_varint)
+                if max_len <= 0:
+                    return None
         popped = send.pop(max_len)
         if popped is None:
             return None
         offset, data, fin = popped
         if data:
-            self._sent.setdefault(stream_id, []).append([offset, offset + len(data)])
+            _insert_range(self._sent.setdefault(stream_id, []), offset, offset + len(data))
         if fin:
             self._sent_fin.add(stream_id)
         return StreamFrame(stream_id, offset, data, fin)
@@ -161,40 +186,56 @@ class StreamManager:
         end = offset + len(data)
         if start >= end:
             return 0
+        segs = recv._segments
+        idx = bisect_left(segs, start, key=lambda seg: seg[0])
+        lo = idx - 1 if idx > 0 and segs[idx - 1][0] + len(segs[idx - 1][1]) > start else idx
         already = 0
-        for seg_start, seg_data in recv._segments:
-            seg_end = seg_start + len(seg_data)
+        for pos in range(lo, len(segs)):
+            seg_start, seg_data = segs[pos]
+            if seg_start >= end:
+                break
             low = max(start, seg_start)
-            high = min(end, seg_end)
+            high = min(end, seg_start + len(seg_data))
             if low < high:
                 already += high - low
         return (end - start) - already
 
     def on_stream_frame(self, frame: StreamFrame) -> None:
         """Buffer received data. Raises ReceiveWindowExceeded / ProtocolError."""
+        if not _is_valid_stream_id(frame.stream_id):
+            raise ProtocolError(f"invalid stream id: {frame.stream_id}")
+        if frame.offset < 0:
+            raise ProtocolError(f"negative stream offset: {frame.offset}")
         state = self._streams.get(frame.stream_id)
-        buffered = sum(s.recv.buffered_bytes() for s in self._streams.values())
         if state is None:
             # A fresh RecvStream has read_offset 0 and no buffered segments.
             added = len(frame.data)
+            if self._total_buffered + added > self.config.conn_recv_window:
+                raise ReceiveWindowExceeded("connection receive window exceeded")
             recv = RecvStream(frame.stream_id, self.config.stream_recv_window)
-        else:
-            recv = state.recv
-            added = self._bytes_frame_would_add(recv, frame.offset, frame.data)
+            recv.on_frame(frame.offset, frame.data, frame.fin)
+            self._streams[frame.stream_id] = _StreamState(
+                send=SendStream(frame.stream_id), recv=recv
+            )
+            self._total_buffered += recv.buffered_bytes()
+            return
 
+        before = state.recv.buffered_bytes()
+        added = self._bytes_frame_would_add(state.recv, frame.offset, frame.data)
         # Check before storing: a rejected frame must change no stream state.
-        if buffered + added > self.config.conn_recv_window:
+        if self._total_buffered + added > self.config.conn_recv_window:
             raise ReceiveWindowExceeded("connection receive window exceeded")
-
-        if state is None:
-            state = self._get_or_create(frame.stream_id)
         state.recv.on_frame(frame.offset, frame.data, frame.fin)
+        self._total_buffered += state.recv.buffered_bytes() - before
 
     def read_ready(self) -> list[tuple[int, bytes, bool]]:
         """In-order bytes only: (stream_id, data, fin). fin is True exactly once per stream."""
         ready: list[tuple[int, bytes, bool]] = []
         for stream_id in sorted(self._streams):
-            data, fin = self._streams[stream_id].recv.read()
+            recv = self._streams[stream_id].recv
+            before = recv.buffered_bytes()
+            data, fin = recv.read()
+            self._total_buffered -= before - recv.buffered_bytes()
             if data or fin:
                 ready.append((stream_id, data, fin))
         return ready
@@ -220,16 +261,16 @@ class StreamManager:
         for frame in frames:
             if not isinstance(frame, StreamFrame):
                 continue
-            self._get_or_create(frame.stream_id).send.on_acked(
-                frame.offset, len(frame.data), frame.fin
-            )
+            state = self._streams.get(frame.stream_id)
+            if state is None:
+                continue
+            state.send.on_acked(frame.offset, len(frame.data), frame.fin)
             # These bytes are no longer in flight, so they cannot be a retransmit.
             sent = self._sent.get(frame.stream_id)
             if sent:
-                end = frame.offset + len(frame.data)
-                self._sent[frame.stream_id] = [
-                    span for span in sent if not (frame.offset <= span[0] and span[1] <= end)
-                ]
+                _remove_range(sent, frame.offset, frame.offset + len(frame.data))
+                if not sent:
+                    self._sent.pop(frame.stream_id, None)
             if frame.fin:
                 self._sent_fin.discard(frame.stream_id)
 
@@ -238,8 +279,9 @@ class StreamManager:
         for frame in frames:
             if not isinstance(frame, StreamFrame):
                 continue
-            self._get_or_create(frame.stream_id).send.on_lost(
-                frame.offset, len(frame.data), frame.fin
-            )
+            state = self._streams.get(frame.stream_id)
+            if state is None:
+                continue
+            state.send.on_lost(frame.offset, len(frame.data), frame.fin)
             # The pending range now overlaps the range we popped earlier, so
             # pop_frames will recognise it as a retransmission.

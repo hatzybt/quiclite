@@ -10,11 +10,23 @@ data across in plaintext, and re-seals it with the other connection's keys.
 """
 from __future__ import annotations
 
-import pytest
+import random
 
+import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+from quiclite.core.crypto.handshake import SIGNED_SERVER_HELLO, pinned_client, signing_server
+from quiclite.wire.errors import ProtocolError
 from tools.apps.mitm_demo import MARKER, run_mitm
 
 PUB_LEN = 32
+
+
+def ed25519(seed: int) -> tuple[Ed25519PrivateKey, bytes]:
+    """A deterministic Ed25519 key pair and its raw 32-byte public key."""
+    key = Ed25519PrivateKey.from_private_bytes(random.Random(seed).randbytes(32))
+    return key, key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
 
 
 @pytest.mark.parametrize("seed", [1, 42, 7])
@@ -61,10 +73,34 @@ def test_e5_transcript_reports_the_attack() -> None:
     assert "completed=True" in text
 
 
-@pytest.mark.skip("pinning not implemented")
 def test_e5_pinned_client_rejects_the_mitm() -> None:
-    """D-W6-01 (Ed25519 pinning) is still todo, so there is nothing to pin yet.
+    """With D-W6-01 pinning the same attack fails: the client knows the server's key.
 
-    When it lands, this test becomes: run the same proxy with a client that knows the real
-    server's public key and expect ``ProtocolError`` instead of a completed handshake.
+    This half runs at the handshake level. ``run_mitm`` builds its client from ``Connection``,
+    and ADR 0007 (option B) deliberately keeps ``Connection`` unpinned, so the shrinking is not
+    in the demo path - but the two messages exchanged here are exactly the ones the demo swaps:
+    the client's ClientHello and the attacker's own signed ServerHello.
     """
+    server_key, pinned = ed25519(5)
+    attacker_key, attacker_public = ed25519(6)
+    assert attacker_public != pinned
+
+    client = pinned_client(random.Random(1), pinned)
+    hello = client.start()[0]
+
+    # Positive control, so this test cannot pass by rejecting everything: the real server's
+    # signed ServerHello is accepted and installs keys.
+    real_server = signing_server(random.Random(5), server_key)
+    accepting = pinned_client(random.Random(1), pinned)
+    assert accepting.on_crypto(real_server.on_crypto(hello)[0]) == []
+    assert accepting.keys is not None
+    assert accepting.keys.send_key == real_server.keys.recv_key  # type: ignore[union-attr]
+
+    # The attack: the proxy answers the same ClientHello with its OWN signed ServerHello.
+    attacker = signing_server(random.Random(6), attacker_key)
+    reply = attacker.on_crypto(hello)[0]
+    assert reply.data[0] == SIGNED_SERVER_HELLO  # well formed, just not the pinned key
+
+    with pytest.raises(ProtocolError):
+        client.on_crypto(reply)
+    assert client.keys is None

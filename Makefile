@@ -1,4 +1,4 @@
-.PHONY: setup lint types imports test check bench bench-sim soak
+.PHONY: setup lint types imports test check bench bench-sim soak gui
 
 setup:
 	python -m pip install -e ".[dev,bench,demo]"
@@ -38,3 +38,6 @@ bench-sim:
 
 soak:
 	python tools/soak.py --seeds 1000
+
+gui:
+	python -m tools.gui

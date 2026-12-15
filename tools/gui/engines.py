@@ -21,6 +21,7 @@ import random
 import shlex
 import subprocess
 import sys
+import tempfile
 import time
 from collections import deque
 from dataclasses import dataclass, field
@@ -48,7 +49,9 @@ from tools.tcp_baseline import single_mux
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCENARIO_DIR = REPO_ROOT / "bench" / "scenarios"
 DEFAULT_RESULTS_DIR = REPO_ROOT / "bench" / "results"
-DEFAULT_SIM_RESULTS_DIR = Path("/tmp/quiclite-bench-sim")
+# ``tempfile`` keeps the dry-run output on the platform's own temp directory: /tmp on Linux,
+# %TEMP% on Windows. A fixed "/tmp" string would fail on Windows.
+DEFAULT_SIM_RESULTS_DIR = Path(tempfile.gettempdir()) / "quiclite-bench-sim"
 ALLOWED_SCENARIOS = ("h1", "h2", "h3", "h4", "h5")
 
 

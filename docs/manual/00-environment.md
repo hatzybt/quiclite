@@ -149,14 +149,30 @@ Run all commands from the repository root folder (the folder that contains
 
    Why: this returns your shell to the system Python.
 
-## Windows users (WSL2)
+## Windows users
 
-Use WSL2 with Ubuntu inside Windows, then run exactly the Linux commands on
-this page. Do not use native `cmd.exe` or PowerShell. The Makefile and the
-shell commands are Unix commands and will not work there.
+Native Windows works for development, tests, the GUI, the terminal demo,
+the simulator benchmarks and the soak — everything except the real netem
+measurements (Windows has no network namespaces or `tc`, and those tools
+refuse with a message saying so). There is no `make`, so run the targets
+through `scripts/dev.py`, which is the same code as the Makefile:
 
-Why: WSL2 gives you a real Linux shell, so every command works the same way as
-on a normal Linux machine.
+```powershell
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python scripts/dev.py setup
+python scripts/dev.py check
+python scripts/dev.py gui
+```
+
+For the real netem benchmarks on a Windows machine, use WSL2 with Ubuntu
+(`wsl --install -d Ubuntu`), then run exactly the Linux commands on this
+page inside it. The GUI port (8765) is reachable from your Windows browser.
+
+Why: most of the project is pure Python, so it runs anywhere Python 3.10+
+does; only emulating a real lossy link for TCP needs the Linux kernel. WSL2
+gives you that kernel when you need it, so every command works the same way
+as on a normal Linux machine.
 
 ## Common problems
 

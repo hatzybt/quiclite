@@ -324,6 +324,11 @@ def main() -> int:
         print(f"wrote {PNG_PATH}")
         return 0
 
+    if os.name == "nt":
+        print("This benchmark needs Linux netem namespaces, which Windows does not have.")
+        print("Run it under WSL2: sudo -E python bench/first_run.py")
+        return 2
+
     if os.geteuid() != 0:
         print("This benchmark needs root for the qa/qb netem namespaces.")
         print("Run: sudo -E .venv/bin/python bench/first_run.py")

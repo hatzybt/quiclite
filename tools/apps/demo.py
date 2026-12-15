@@ -34,17 +34,23 @@ from __future__ import annotations
 import argparse
 import asyncio
 import math
+import os
 import random
 import select
 import shlex
 import signal
 import subprocess
 import sys
-import termios
-import tty
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+try:  # POSIX only; on Windows the terminal UI falls back to line input (see Keys)
+    import termios
+    import tty
+except ImportError:  # pragma: no cover - exercised only on Windows
+    termios = None  # type: ignore[assignment]
+    tty = None  # type: ignore[assignment]
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 for _path in (REPO_ROOT / "src", REPO_ROOT):
@@ -97,7 +103,9 @@ class QuicPanel:
         self.args = args
         self.scheduler = scheduler
         self.counters = Counters()
-        self.qlog: list[dict[str, Any]] = []
+        # No qlog list is kept: nothing in the demo reads it back, and retaining every
+        # qlog event for the whole run is unbounded memory growth. The drop hook still
+        # receives the events it needs (packet number -> streams) through its own sink.
         self.streams = [4 * index for index in range(args.streams)]
         self.ticks = max(1, int(args.duration / (args.interval_ms / 1000)))
         self.expected_per_stream = self.ticks
@@ -110,7 +118,7 @@ class QuicPanel:
                 config,
                 random.Random(args.seed * 8 + 1),
                 0.0,
-                self.hook.sink(self.qlog.append),
+                self.hook.sink(),
             )
         )
         self.server = _TimerNudge(
@@ -131,13 +139,22 @@ class QuicPanel:
         self.sim = Simulation(self.client, self.server, link_cs, link_sc, scheduler)
 
     def advance(self, virtual_now: float) -> None:
-        """Write every message that is due, then run the simulator up to ``virtual_now``."""
+        """Write every message that is due, then run the simulator up to ``virtual_now``.
+
+        Each tick must step the simulator clock to the next tick boundary: ``_send_tick``
+        only *schedules* the next wakeup, so without stepping, ``scheduler.now`` never
+        changes, this loop never exits, and every pass queues another full round of
+        messages into the send buffer until the process runs out of memory.
+        """
         interval_s = self.args.interval_ms / 1000
         while self.scheduler.now + interval_s <= virtual_now:
             tick_time = math.ceil(self.scheduler.now / interval_s) * interval_s
             if tick_time > virtual_now:
                 break
+            if self.ticks and int(round(tick_time / interval_s)) >= self.ticks:
+                break  # _send_tick() would refuse this tick and schedule nothing to wake us
             self._send_tick()
+            self._step_until(tick_time + interval_s)
         self._step_until(virtual_now)
         self._drain()
 
@@ -166,7 +183,16 @@ class QuicPanel:
             sim_runner.WATCHDOG_LIMIT = old_watchdog
 
     def _drain(self) -> None:
-        while (event := self.server.next_event()) is not None:
+        """Count delivered messages from the simulator's event lists, then clear them.
+
+        ``Simulation`` already moves every connection event into its own lists on each
+        step, so polling ``next_event()`` here would always see an empty queue (and the
+        counters would stay at zero). Clearing also bounds memory: without it the lists
+        retain every event for the whole run.
+        """
+        events, self.sim.server_events = self.sim.server_events, []
+        self.sim.client_events.clear()  # the demo never displays client-side events
+        for event in events:
             if isinstance(event, StreamData):
                 self.counters.mark_delivered(event.stream_id)
 
@@ -274,7 +300,9 @@ class TcpPanel:
         try:
             self._writer.close()
             await self._writer.wait_closed()
-        except (AttributeError, ConnectionError):
+        except (AttributeError, ConnectionError, OSError):
+            # wait_closed() can raise ssl.SSLError (an OSError) when the peer has
+            # already sent close_notify; a demo shutting down must not crash on that.
             pass
         if self._server is not None:
             await self._server.close()
@@ -302,31 +330,58 @@ def _bars(streams: list[int], counters: Counters, expected: int) -> Group:
 
 
 class Keys:
-    """Single keypresses without pressing Enter, when stdin is a terminal."""
+    """Single keypresses without pressing Enter, when stdin is a terminal.
+
+    POSIX uses ``termios`` cbreak mode plus ``select``; Windows uses ``msvcrt`` (the console
+    already delivers a keypress without Enter, so there is nothing to restore).
+    """
 
     def __init__(self) -> None:
-        self.enabled = sys.stdin.isatty()
+        self.enabled = sys.stdin is not None and sys.stdin.isatty()
         self._saved: list[Any] | None = None
+        self._windows = os.name == "nt"
 
     def __enter__(self) -> Keys:
-        if self.enabled:
+        if not self.enabled:
+            return self
+        if self._windows:
             try:
-                fd = sys.stdin.fileno()
-                self._saved = termios.tcgetattr(fd)
-                tty.setcbreak(fd)
-            except (termios.error, OSError, ValueError):
+                import msvcrt  # noqa: F401  - imported again in read(); proves the module exists
+            except ImportError:  # pragma: no cover - msvcrt ships with CPython on Windows
                 self.enabled = False
+            return self
+        if termios is None or tty is None:  # pragma: no cover - exotic non-POSIX platform
+            self.enabled = False
+            return self
+        try:
+            fd = sys.stdin.fileno()
+            self._saved = termios.tcgetattr(fd)
+            tty.setcbreak(fd)
+        except (termios.error, OSError, ValueError):
+            self.enabled = False
         return self
 
     def read(self) -> str | None:
         if not self.enabled:
             return None
+        if self._windows:
+            import msvcrt
+
+            if not msvcrt.kbhit():
+                return None
+            key = msvcrt.getwch()
+            if key == "\x03":  # Ctrl-C is not a signal on a Windows console
+                raise KeyboardInterrupt
+            if key in ("\x00", "\xe0"):  # arrow / function key: drop its second byte
+                msvcrt.getwch()
+                return None
+            return key
         ready, _, _ = select.select([sys.stdin], [], [], 0)
         return sys.stdin.read(1) if ready else None
 
     def close(self) -> None:
         """Restore the terminal; safe to call more than once."""
-        if self.enabled and self._saved is not None:
+        if self.enabled and self._saved is not None and termios is not None:
             try:
                 termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, self._saved)
             except (termios.error, OSError, ValueError):
@@ -366,8 +421,11 @@ def render(args: argparse.Namespace, quic: QuicPanel, tcp: TcpPanel, messages: l
 
 
 def _has_root() -> bool:
+    geteuid = getattr(os, "geteuid", None)
+    if geteuid is None:  # Windows has no uid at all
+        return False
     try:
-        return hasattr(__import__("os"), "geteuid") and __import__("os").geteuid() == 0
+        return bool(geteuid() == 0)
     except OSError:  # pragma: no cover - cannot happen on Linux
         return False
 

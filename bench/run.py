@@ -781,6 +781,13 @@ def main(argv: list[str] | None = None) -> int:
     if not args.sim and not LOOPBACK:
         import os
 
+        if os.name == "nt":
+            raise SystemExit(
+                "real runs need Linux netem namespaces, which Windows does not have. Use "
+                "--sim for the simulator, --loopback to debug the real path on 127.0.0.1, or "
+                "run the measurement under WSL2: sudo python bench/run.py --scenario h1 "
+                "--out bench/results/h1"
+            )
         if os.geteuid() != 0:
             raise SystemExit(
                 "real runs need root (netem namespaces). Use --sim for a dry run, or ask a "

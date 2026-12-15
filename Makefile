@@ -1,19 +1,23 @@
 .PHONY: setup lint types imports test check bench bench-sim soak gui
 
+# Thin wrappers: every target runs the same code as `python scripts/dev.py <target>`, so the
+# Makefile and the Windows-friendly entry point can never drift apart.
+PY ?= python
+
 setup:
-	python -m pip install -e ".[dev,bench,demo]"
+	$(PY) scripts/dev.py setup
 
 lint:
-	ruff check .
+	$(PY) scripts/dev.py lint
 
 types:
-	mypy
+	$(PY) scripts/dev.py types
 
 imports:
-	python tools/check_imports.py
+	$(PY) scripts/dev.py imports
 
 test:
-	pytest
+	$(PY) scripts/dev.py test
 
 check: lint types imports test
 
@@ -22,22 +26,20 @@ check: lint types imports test
 BENCH_OUT ?= bench/results
 
 bench:
-	python bench/run.py --all --out $(BENCH_OUT)
-	python bench/plot.py --results $(BENCH_OUT)
+	$(PY) scripts/dev.py bench --out $(BENCH_OUT)
 
 # Quick check of the same pipeline without root and without netem: the simulator instead of
-# the kernel. Results go to /tmp so a dry run can never be mistaken for a real measurement.
-# h5 is left out on purpose - 50 MB through the Python simulator takes many minutes per cell,
-# which is the opposite of a quick check; H5 needs the real run anyway.
-BENCH_SIM_OUT ?= /tmp/quiclite-bench-sim
+# the kernel. Results go to the platform temp dir so a dry run can never be mistaken for a
+# real measurement. h5 is left out on purpose - 50 MB through the Python simulator takes many
+# minutes per cell, which is the opposite of a quick check; H5 needs the real run anyway.
+BENCH_SIM_OUT ?=
 BENCH_SIM_SCENARIOS ?= h1 h2 h3 h4
 
 bench-sim:
-	$(foreach scenario,$(BENCH_SIM_SCENARIOS),python bench/run.py --scenario $(scenario) --sim --out $(BENCH_SIM_OUT);)
-	python bench/plot.py --results $(BENCH_SIM_OUT) --out $(BENCH_SIM_OUT)/plots
+	$(PY) scripts/dev.py bench-sim --scenarios $(BENCH_SIM_SCENARIOS) $(if $(BENCH_SIM_OUT),--out $(BENCH_SIM_OUT),)
 
 soak:
-	python tools/soak.py --seeds 1000
+	$(PY) scripts/dev.py soak --seeds 1000
 
 gui:
-	python -m tools.gui
+	$(PY) scripts/dev.py gui

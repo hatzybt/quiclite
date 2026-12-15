@@ -4050,3 +4050,70 @@ library (`run_mitm`) plus a `main()`, so the test and the presentation use exact
 path - if the transcript is wrong, the test fails too.
 
 ---
+
+## D-W6-01 - Stretch: Ed25519 server key pinning (E5)
+_Finished: 2026-12-15 14:28:09_
+
+**Files**
+- docs/adr/0007-ed25519-pinning.md: new (created by `agentkit.py adr`, then filled). Records the signed-ServerHello wire format from spec 01 section 9, the new `Handshake.__init__` keyword arguments, the backwards-compatible rules for unpinned clients, the deliberate scope limit (no `io.api` change), and the consequences per role.
+- src/quiclite/core/crypto/handshake.py: Ed25519 support. `Handshake.__init__` is untouched (frozen contract); new private state plus `enable_signing(key)` / `enable_pinning(pub)`, the signed ServerHello `0x03 || server_pub (32) || sig (64)` over `client_pub || server_pub`, `_check_pinned` (missing/foreign/tampered signature -> `ProtocolError`, no keys set), and the two module-level factories `signing_server(rng, key)` / `pinned_client(rng, pub)`.
+- tests/unit/crypto/test_handshake_pinning.py: new, 16 tests - signed-hello format and signature verification, pinned happy path, MITM rejections (bare hello, attacker-signed hello, another real server, tampered signature), malformed hellos, repeat-repair, the unpinned client's documented acceptance of the attack, factory argument validation, and a guard that the frozen `__init__` signature is still `[is_client, rng]`.
+
+**What to do**
+1. Read what the spec already reserves (this is what the ADR is based on):
+   ```
+   grep -n "Optional stretch" docs/spec/01-wire-format.md
+   ```
+   Expected: `(Optional stretch, needs an ADR) signed ServerHello: 0x03 || server_pub (32) || ed25519_signature (64)` over `client_pub || server_pub`.
+   Why: the wire format is already agreed, so the ADR only has to settle the code side.
+
+2. Read the decision:
+   ```
+   cat docs/adr/0007-ed25519-pinning.md
+   ```
+   Expected: status `accepted`, then Context / Decision / Consequences / How to check, and an
+   "Open issue" section recording that option B (factories, no frozen signature change) was chosen.
+   Why: nothing in `handshake.py` may change until a human writes `accepted` there.
+
+3. Check that creating an ADR is a helper command, never a hand-written file:
+   ```
+   python scripts/agentkit.py adr "some title"    # creates docs/adr/000N-<slug>.md
+   ```
+   Expected: `Created docs/adr/000N-...md. Fill in every section.` The number is the next free one;
+   that is why this task produced 0007 and not the 0003 written in the task text.
+
+4. See it work, after the ADR is accepted:
+   ```
+   python scripts/agentkit.py run -- pytest tests/unit/crypto/test_handshake_pinning.py -v
+   python scripts/agentkit.py run -- make check
+   python tools/apps/mitm_demo.py            # still attackable: the default has no pin
+   ```
+   Expected: `16 passed`; `587 passed, 1 skipped`; and the demo still reads the marker.
+   Why: pinning is opt-in, so it must not change the default behaviour or the demo.
+
+5. Watch the pin reject an attacker by hand (four lines of Python, no files needed):
+   ```
+   python - <<'PY'
+   import random
+   from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+   from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+   from quiclite.core.crypto.handshake import pinned_client, signing_server
+   from quiclite.wire.errors import ProtocolError
+   key = Ed25519PrivateKey.from_private_bytes(b"\x01" * 32)
+   pub = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+   attacker_key = Ed25519PrivateKey.from_private_bytes(b"\x02" * 32)
+   client = pinned_client(random.Random(1), pub)
+   attacker = signing_server(random.Random(2), attacker_key)
+   client.start()
+   try:
+       client.on_crypto(attacker.on_crypto(client.start()[0])[0])
+       print("NOT PROTECTED")
+   except ProtocolError:
+       print("protected: " + str(client.keys is None))
+   PY
+   ```
+   Expected: `protected: True` for a pinned client; change `pinned_client(...)` to
+   `Handshake(True, random.Random(1))` and it prints `NOT PROTECTED` instead. That one word is the
+   whole point of experiment E5.
+
+---

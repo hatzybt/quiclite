@@ -16,17 +16,33 @@ from quiclite.wire.header import FLAG_HANDSHAKE, decode_packet
 class DatagramTransportLike(Protocol):
     """The one transport method the driver needs (real or fake)."""
 
-    def sendto(self, data: bytes, addr: tuple[str, int]) -> None: ...
+    def sendto(self, data: bytes, addr: tuple[str, int]) -> None:
+        """Send one UDP datagram to ``addr``."""
+        ...
 
 
 class ConnectionLike(Protocol):
     """The sans-I/O surface used by the driver (spec 02, core/connection.py)."""
 
-    def receive_datagram(self, data: bytes, now: float) -> None: ...
-    def datagrams_to_send(self, now: float) -> list[bytes]: ...
-    def next_timeout(self) -> float | None: ...
-    def handle_timeout(self, now: float) -> None: ...
-    def next_event(self) -> Event | None: ...
+    def receive_datagram(self, data: bytes, now: float) -> None:
+        """Feed one received UDP datagram at timestamp ``now``."""
+        ...
+
+    def datagrams_to_send(self, now: float) -> list[bytes]:
+        """Build outgoing UDP datagrams ready to send at ``now``."""
+        ...
+
+    def next_timeout(self) -> float | None:
+        """Return the next timer deadline, or None."""
+        ...
+
+    def handle_timeout(self, now: float) -> None:
+        """Process timer expirations due at ``now``."""
+        ...
+
+    def next_event(self) -> Event | None:
+        """Pop the next application event, or None."""
+        ...
 
 
 class ConnectionDriver:
@@ -34,7 +50,8 @@ class ConnectionDriver:
 
     All times come from ``loop.time()`` so that ``loop.call_at`` deadlines and
     the ``now`` values passed to ``Connection`` share one clock. A datagram may
-    arrive from any address; the driver remembers the last sender as its peer.
+    arrive from any address; the driver updates its peer address only after a
+    datagram is accepted by the connection.
     """
 
     def __init__(
@@ -44,6 +61,8 @@ class ConnectionDriver:
         loop: asyncio.AbstractEventLoop,
         peer_addr: tuple[str, int] | None = None,
         on_close: Callable[[ConnectionDriver], None] | None = None,
+        *,
+        record_events: bool = True,
     ) -> None:
         self.conn = conn
         self.transport = transport
@@ -51,6 +70,8 @@ class ConnectionDriver:
         self.peer_addr = peer_addr
         self.events: list[Event] = []
         self.event_queue: asyncio.Queue[Event] = asyncio.Queue()
+        self._record_events = record_events
+        self._closed = False
         self._on_close = on_close
         self._close_notified = False
         self._timer: asyncio.TimerHandle | None = None
@@ -61,33 +82,45 @@ class ConnectionDriver:
     @property
     def closed(self) -> bool:
         """True once a ``Closed`` event has left the connection."""
-        return any(isinstance(event, Closed) for event in self.events)
+        return self._closed
 
     def _collect_events(self) -> None:
         # A real Connection always has next_event(); tiny test doubles may not.
         next_event = getattr(self.conn, "next_event", None)
         if next_event is not None:
             while (event := next_event()) is not None:
-                self.events.append(event)
+                if isinstance(event, Closed):
+                    self._closed = True
+                if self._record_events:
+                    self.events.append(event)
                 self.event_queue.put_nowait(event)
         self._notify_close()
 
     def _notify_close(self) -> None:
-        if self._on_close is not None and not self._close_notified and self.closed:
+        if self._on_close is not None and not self._close_notified and self._closed:
             self._close_notified = True
             self._on_close(self)
 
     def queue_local_close(self, error_code: int, reason: str) -> None:
         """Queue the app's own final ``Closed`` after a locally initiated close."""
         event = Closed(error_code, reason)
-        self.events.append(event)
+        self._closed = True
+        if self._record_events:
+            self.events.append(event)
         self.event_queue.put_nowait(event)
         self._notify_close()
 
     def on_datagram(self, data: bytes, addr: tuple[str, int]) -> None:
         """Feed one received datagram to the connection, then send what it produced."""
-        self.peer_addr = addr
+        stats = getattr(self.conn, "stats", None)
+        before = stats.get("packets_received", 0) if isinstance(stats, dict) else None
+        if self.peer_addr is None:
+            self.peer_addr = addr
         self.conn.receive_datagram(data, self._now())
+        if before is None or (
+            isinstance(stats, dict) and stats.get("packets_received", 0) > before
+        ):
+            self.peer_addr = addr
         self.flush()
 
     def flush(self) -> None:
@@ -132,18 +165,28 @@ class ConnectionDriver:
 class ServerEndpoint(asyncio.DatagramProtocol):
     """Demultiplex datagrams to one ``ConnectionDriver`` per connection id."""
 
-    def __init__(self, config: Config | None = None) -> None:
+    def __init__(
+        self,
+        config: Config | None = None,
+        *,
+        max_connections: int = 1024,
+        record_events: bool = True,
+    ) -> None:
         self.config = Config() if config is None else config
+        self.max_connections = max_connections
+        self._record_events = record_events
         self.drivers: dict[bytes, ConnectionDriver] = {}
-        self.new_connections: asyncio.Queue[ConnectionDriver] = asyncio.Queue()
+        self.new_connections: asyncio.Queue[ConnectionDriver | None] = asyncio.Queue()
         self.transport: asyncio.DatagramTransport | None = None
         self.loop: asyncio.AbstractEventLoop | None = None
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
+        """Store the bound UDP transport and event loop."""
         self.transport = cast(asyncio.DatagramTransport, transport)
         self.loop = asyncio.get_running_loop()
 
     def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
+        """Route one UDP datagram by connection id, validating new handshakes before storing."""
         # The header is the only thing we decode here; the driver does the rest.
         try:
             header, _ = decode_packet(data)
@@ -154,18 +197,30 @@ class ServerEndpoint(asyncio.DatagramProtocol):
 
         driver = self.drivers.get(header.cid)
         if driver is None:
-            # A new connection may only start with a plaintext HANDSHAKE packet.
-            if header.flags != FLAG_HANDSHAKE:
+            # A new connection may only start with a valid ClientHello HANDSHAKE packet.
+            if header.flags != FLAG_HANDSHAKE or len(self.drivers) >= self.max_connections:
                 return
-            conn = Connection(False, self.config, random.SystemRandom(), self.loop.time())
+            now = self.loop.time()
+            conn = Connection(False, self.config, random.SystemRandom(), now)
+            conn.receive_datagram(data, now)
+            if conn.closed or conn.stats["packets_received"] == 0:
+                return
+            if self.config.encrypt and conn.handshake.keys is None:
+                return
             driver = ConnectionDriver(
                 conn,
                 self.transport,
                 self.loop,
+                peer_addr=addr,
                 on_close=partial(self._drop_driver, header.cid),
+                record_events=self._record_events,
             )
             self.drivers[header.cid] = driver
             self.new_connections.put_nowait(driver)
+            driver.flush()
+            if driver.closed and self.drivers.get(header.cid) is driver:
+                self._drop_driver(header.cid)
+            return
 
         driver.on_datagram(data, addr)
         if driver.closed and self.drivers.get(header.cid) is driver:

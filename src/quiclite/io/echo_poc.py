@@ -12,11 +12,13 @@ class EchoProtocol(asyncio.DatagramProtocol):
         self.transport: asyncio.DatagramTransport | None = None
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
+        """Store the bound UDP transport."""
         self.transport = cast(asyncio.DatagramTransport, transport)
 
     def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
-        # The event loop calls this for us whenever a datagram arrives (the week-3 model).
-        assert self.transport is not None
+        """Echo every received datagram back to its sender."""
+        if self.transport is None:
+            return
         self.transport.sendto(data, addr)
 
 
@@ -27,6 +29,7 @@ class _EchoClientProtocol(asyncio.DatagramProtocol):
         self._received = received
 
     def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
+        """Resolve the waiting future with the first reply datagram."""
         if not self._received.done():
             self._received.set_result(data)
 

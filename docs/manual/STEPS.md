@@ -3292,3 +3292,47 @@ Goal: see both bugs, fix them, and prove the fix.
    `540 passed`.
 
 ---
+
+## A-W5-99 - Gate G5
+_Finished: 2026-12-15 08:55:55_
+
+**Files**
+- `progress/gates/G5.md`: the gate evidence (4 rows, all PASS, observed output, how the week's
+  fixes got here, and the two commands to re-run it).
+- `progress/` bookkeeping written by the helper script.
+
+**What to do**
+Goal: re-run the gate yourself in about 9 minutes.
+
+1. Make sure the week is finished: `python scripts/agentkit.py next A` should offer `A-W5-99`.
+2. Start it: `python scripts/agentkit.py start A-W5-99`, then make a branch:
+   `git switch -c a/A-W5-99`.
+3. Run the soak (about 6 minutes; `--timeout 3600` stops `run` from killing it):
+   ```
+   python scripts/agentkit.py run --timeout 3600 -- python tools/soak.py --seeds 1000
+   ```
+   Expected: last line `0 failures out of 1000`, exit code 0.
+4. Run the named requirement tests:
+   ```
+   python scripts/agentkit.py run -- pytest tests/unit/wire/test_codec_fuzz_r1.py \
+       tests/unit/streams/test_recv_stream_r2.py tests/sim/test_r3_bulk.py \
+       tests/sim/test_r4_ack_loss.py tests/sim/test_r5_tail_loss.py \
+       tests/sim/test_r6_handshake_loss.py tests/sim/test_r7_blackhole.py \
+       tests/sim/test_r8_dup_reorder.py
+   python scripts/agentkit.py run -- pytest tests/sim/test_encryption_integrity.py \
+       tests/unit/recovery/test_congestion_c1_c2.py tests/sim/test_c4_invariant.py
+   ```
+   Expected: `108 passed` and `9 passed`, both exit code 0.
+5. Run the whole check:
+   ```
+   python scripts/agentkit.py run -- make check
+   ```
+   Expected: `All checks passed!`, `Success: no issues found in 22 source files`, `imports ok`,
+   `540 passed`, exit code 0.
+6. Write `progress/gates/G5.md` with one table row per criterion (command, exit code, PASS/FAIL).
+   Then `python scripts/agentkit.py done A-W5-99` and commit.
+7. If any criterion fails: do NOT mark it PASS. Run
+   `python scripts/agentkit.py blocked A-W5-99 "G5 failed: <list>"` and tell the human which owner
+   (A decode, B streams, C congestion, D handshake/auth, E harness) has to fix what.
+
+---

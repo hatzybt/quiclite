@@ -18,6 +18,7 @@ from quiclite.core.interfaces import (
     StreamData,
 )
 from quiclite.core.recovery import Recovery
+from quiclite.core.recovery.loss import K_PACKET_THRESHOLD
 from quiclite.core.streams import StreamManager
 from quiclite.wire.errors import (
     ERR_IDLE_TIMEOUT,
@@ -205,7 +206,7 @@ class Connection:
             result = self.recovery.on_ack_received(frame, now)
             for packet in result.acked:
                 self.streams.on_frames_acked(packet.frames)
-            self._route_lost(result.lost)
+            self._route_lost(result.lost, now)
             self._sync_recovery_stats()
             self._emit_metrics(now)
         elif isinstance(frame, CryptoFrame):
@@ -220,9 +221,26 @@ class Connection:
             self._emit_close(frame.error_code, frame.reason, now)
         # PaddingFrame needs no work.
 
-    def _route_lost(self, lost: Sequence[SentPacket]) -> None:
-        """Tell streams about lost frames and re-queue lost CRYPTO (03 section 4 step 6)."""
+    def _loss_reason(self, pn: int) -> str:
+        """qlog reason for one lost packet (03 section 6 step 5, spec 02 qlog table).
+
+        Same condition the loss detector uses: three newer packets acked means the
+        packet threshold fired, otherwise the packet sat in flight for ``loss_delay``.
+        """
+        if self.recovery.largest_acked - pn >= K_PACKET_THRESHOLD:
+            return "packet_threshold"
+        return "time_threshold"
+
+    def _route_lost(self, lost: Sequence[SentPacket], now: float | None = None) -> None:
+        """Tell streams about lost frames and re-queue lost CRYPTO (03 section 4 step 6).
+
+        Every loss also produces the ``packet_lost`` qlog event (spec 02 qlog table),
+        whether it came from ``AckResult.lost`` or from a timeout in ``handle_timeout``.
+        """
+        when = self.now if now is None else now
         for packet in lost:
+            reason = self._loss_reason(packet.pn)
+            self._qlog(when, "packet_lost", {"pn": packet.pn, "reason": reason})
             self.streams.on_frames_lost(packet.frames)
             for lost_frame in packet.frames:
                 if isinstance(lost_frame, CryptoFrame) and not self._handshake_done_emitted:
@@ -449,7 +467,7 @@ class Connection:
             # An idle close is silent: no CONNECTION_CLOSE packet is queued.
             self._emit_close(ERR_IDLE_TIMEOUT, "idle timeout", now)
             return
-        self._route_lost(self.recovery.on_timeout(now))
+        self._route_lost(self.recovery.on_timeout(now), now)
         self._sync_recovery_stats()
         self._emit_metrics(now)
 

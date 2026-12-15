@@ -1,10 +1,10 @@
-# Progress report (generated 2026-12-15 08:55:55 - do not edit by hand)
+# Progress report (generated 2026-12-15 09:29:29 - do not edit by hand)
 
-**Overall: 91 / 116 required tasks done (78 %)**
+**Overall: 92 / 116 required tasks done (79 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
-| A | 29 | 0 | 0 | 7 |
+| A | 30 | 0 | 0 | 6 |
 | B | 14 | 0 | 0 | 3 |
 | C | 14 | 0 | 0 | 3 |
 | D | 12 | 0 | 0 | 2 |
@@ -17,13 +17,14 @@
 - none
 
 ## Next ready task per role
-- A: A-W6-01 - qlog completeness
+- A: A-W6-02 - Remove hotspots found by profiling
 - B: B-W6-01 - Profile streams under load
 - C: C-W6-01 - Sawtooth evidence (C3)
 - D: nothing ready
 - E: E-W6-01 - Scenario files for H1 to H5
 
 ## Recently finished
+- A-W6-01 - qlog completeness (2026-12-15 09:29:29)
 - A-W5-99 - Gate G5 (2026-12-15 08:55:55)
 - A-W5-80 - Oversized probe packets and CRYPTO after the handshake (2026-12-14 17:13:59)
 - E-W5-80 - Soak fixes from the E-W5-03 triage (2026-12-14 16:58:59)
@@ -38,4 +39,3 @@
 - B-W5-01 - Overlapping retransmits, FIN reordering, zero-length FIN (2026-12-14 10:08:03)
 - A-W5-02 - Handshake retransmit review (2026-12-14 10:00:29)
 - A-W5-01 - Close during loss and packets after close (2026-12-14 09:52:28)
-- A-W4-99 - Gate G4 (2026-12-14 09:30:49)

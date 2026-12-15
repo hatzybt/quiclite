@@ -3336,3 +3336,106 @@ Goal: re-run the gate yourself in about 9 minutes.
    (A decode, B streams, C congestion, D handshake/auth, E harness) has to fix what.
 
 ---
+
+## A-W6-01 - qlog completeness
+_Finished: 2026-12-15 09:29:29_
+
+**Files**
+- `src/quiclite/core/connection.py`: added `_loss_reason(pn)` and made `_route_lost` take
+  the current time and qlog `packet_lost {"pn", "reason"}` for every lost packet; the two
+  callers (`_handle_frame` on an ACK, `handle_timeout` on the loss timer) now pass `now`.
+  The reason is decided with the same rule the loss detector uses: three or more newer
+  packets acked means `packet_threshold`, otherwise `time_threshold`.
+- `tests/unit/test_connection_qlog.py`: new test file, 2 tests (see section 3).
+
+**What to do**
+1. Read the table you must satisfy.
+   `sed -n '/## qlog/,/## Contract-lock/p' docs/spec/02-contracts.md`
+   You see eight rows: `packet_sent`, `packet_received`, `packet_lost`, `metrics`,
+   `stream_data`, `key_installed`, `auth_failure`, `connection_closed`, each with its
+   `data` keys. Every line is one JSON object `{"t": ..., "name": ..., "data": {...}}`.
+
+2. Find where events are written.
+   `grep -n "_qlog(" src/quiclite/core/connection.py`
+   `_qlog` is the only writer (it forwards to `self.qlog`). You will see a call for every
+   row except `packet_lost` - that is the gap.
+
+3. Find where losses enter the Connection.
+   `grep -n "_route_lost" src/quiclite/core/connection.py`
+   Two call sites: `_handle_frame` (an ACK declared packets lost: `AckResult.lost`) and
+   `handle_timeout` (the loss timer fired). Both must be logged, so log inside
+   `_route_lost`, not at the call sites.
+
+4. Add the reason helper and the log line (this is the edit that was made).
+   - `_loss_reason(pn)` returns `"packet_threshold"` when
+     `self.recovery.largest_acked - pn >= K_PACKET_THRESHOLD` (3), else `"time_threshold"`.
+     It is the same condition `Recovery.detect_lost` uses, so the qlog matches the code.
+   - `_route_lost(lost, now=None)` uses `when = self.now if now is None else now` (the
+     default keeps the old one-argument call in `tests/unit/test_connection_pair.py`
+     working) and writes one event per lost packet before telling the streams.
+   - Import `K_PACKET_THRESHOLD` from `quiclite.core.recovery.loss`.
+   Expected: `python scripts/agentkit.py run -- pytest tests/unit/test_connection_pair.py -q`
+   prints `..............` (14 passed) - the old one-argument call still works.
+
+5. Write the test (already in `tests/unit/test_connection_qlog.py`).
+   - `_build(seed)` makes two encrypted `Connection`s over two `SimLink`s with `loss=0.05`,
+     each Connection writing into its own qlog list (`qlog=client_qlog.append`).
+   - `_run_with_loss(seed)` sends 60 000 bytes on one stream, runs the simulator until the
+     server saw the FIN, then (a) flips the last byte of one sealed datagram and feeds it to
+     the server - only a broken AEAD tag can produce `auth_failure` - and (b) calls
+     `client.conn.close(0, "bye")` and delivers the CLOSE packet so both sides log
+     `connection_closed`.
+   - The test asserts: every line has exactly `{t, name, data}`; the set of names is exactly
+     the eight table rows (so a typo or an extra name fails); `data` keys equal the table row
+     for that name; and `packet_lost` reasons are a subset of
+     `{"packet_threshold", "time_threshold"}`.
+
+6. Run it.
+   `python scripts/agentkit.py run -- pytest tests/unit/test_connection_qlog.py -q`
+   Expected: `..` and `[exit code 0]`.
+
+7. Run the whole gate before closing the task.
+   `python scripts/agentkit.py run -- make check`
+   Expected last line: `542 passed in <time>` with exit code 0 (the count grows as the team
+   adds tests; the important part is exit code 0 and no failures).
+
+Why this order: the spec table tells you what to log, `grep` shows what is missing, the loss
+detector tells you how to name the reason, and the test proves all eight names show up in a
+real 5 % loss run instead of only in a unit stub.
+
+All commands in one block (copy-paste, in this order):
+
+````bash
+# 1. see the table you must satisfy
+sed -n '/## qlog/,/## Contract-lock/p' docs/spec/02-contracts.md
+
+# 2. see which names are already written
+grep -n "_qlog(" src/quiclite/core/connection.py
+
+# 3. see where losses enter (the two call sites)
+grep -n "_route_lost" src/quiclite/core/connection.py
+
+# 4. after editing connection.py: the old one-argument call must still work
+python scripts/agentkit.py run -- pytest tests/unit/test_connection_pair.py -q
+# expected: .............. (14 passed), exit code 0
+
+# 5. the new completeness test
+python scripts/agentkit.py run -- pytest tests/unit/test_connection_qlog.py -q
+# expected: ..  and exit code 0
+
+# 6. the whole gate (lint + types + import check + all tests)
+python scripts/agentkit.py run -- make check
+# expected: ruff "All checks passed!", mypy "Success", "imports ok", "N passed", exit code 0
+
+# 7. what the lossy run actually logs (optional, prints the counts from section 3)
+python -c "
+from collections import Counter
+from tests.unit.test_connection_qlog import _run_with_loss
+cq, sq, _, _ = _run_with_loss(7)
+events = cq + sq
+print(Counter(e['name'] for e in events))
+print(Counter(e['data']['reason'] for e in events if e['name'] == 'packet_lost'))
+"
+````
+
+---

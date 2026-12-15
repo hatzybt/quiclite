@@ -39,8 +39,13 @@ from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
+# ``bench`` and ``tools`` live at the repository root, ``quiclite`` in ``src``. Both are added
+# explicitly because a root run (``sudo python bench/run.py ...``) does not see the editable
+# install that puts ``src`` on the path for the normal user - without this the runner dies with
+# ModuleNotFoundError: No module named 'quiclite' (found by the human's first real run).
+for _path in (REPO_ROOT / "src", REPO_ROOT):
+    if str(_path) not in sys.path:
+        sys.path.insert(0, str(_path))
 
 from bench.drop_hook import DropHook  # noqa: E402
 from bench.stats import discard_warmup, median_iqr, percentiles  # noqa: E402

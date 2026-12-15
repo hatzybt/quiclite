@@ -24,6 +24,8 @@ class RttEstimator:
 
     def update(self, latest: float, ack_delay: float, max_ack_delay: float) -> None:
         """Fold one RTT sample into the estimator (spec 03, section 6, steps 1 and 2)."""
+        if latest < 0.0:
+            return
         self.latest_rtt = latest
 
         if not self.has_sample:
@@ -36,7 +38,7 @@ class RttEstimator:
 
         # Step 2 - later samples. min_rtt uses the raw latest, before any ack_delay trim.
         self.min_rtt = min(self.min_rtt, latest)
-        ack_delay = min(ack_delay, max_ack_delay)
+        ack_delay = max(0.0, min(ack_delay, max_ack_delay))
         if latest >= self.min_rtt + ack_delay:
             adjusted = latest - ack_delay
         else:

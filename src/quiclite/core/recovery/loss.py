@@ -5,7 +5,7 @@ from collections import deque
 from collections.abc import Sequence
 
 from quiclite.core.interfaces import AckResult, Config, SentPacket
-from quiclite.core.recovery.newreno import K_MAX_DATAGRAM, NewReno
+from quiclite.core.recovery.newreno import NewReno
 from quiclite.core.recovery.rtt import RttEstimator
 from quiclite.core.recovery.sent_packets import SentPackets
 from quiclite.wire.frames import AckFrame, Frame
@@ -20,6 +20,8 @@ MAX_LOST_PNS = 10_000
 
 
 class Recovery:
+    """RTT estimation, loss detection, PTO timers, and NewReno congestion control."""
+
     bytes_in_flight: int
     cwnd: int
     ssthresh: float
@@ -31,7 +33,10 @@ class Recovery:
     def __init__(self, config: Config) -> None:
         self.config = config
         self.bytes_in_flight = 0
-        self._cc = NewReno()
+        self._cc = NewReno(
+            max_datagram_size=config.max_datagram_size,
+            initial_cwnd_packets=config.initial_cwnd_packets,
+        )
         self.cwnd = self._cc.cwnd
         self.ssthresh = self._cc.ssthresh
         self.probe_needed = False
@@ -44,13 +49,20 @@ class Recovery:
         self.pto_count = 0
         self.spurious_losses = 0
         self.lost_pns = deque(maxlen=MAX_LOST_PNS)
+        self._lost_min: int | None = None
+        self._lost_max: int | None = None
 
     def on_packet_sent(
         self, pn: int, now: float, size: int, ack_eliciting: bool, frames: Sequence[Frame]
     ) -> None:
         """Store ack-eliciting packets only (spec 03 section 6, step 3)."""
+        if size < 0:
+            raise ValueError(f"packet size must be non-negative: {size}")
         if not ack_eliciting:
             return
+        previous = self._sent.pop(pn)
+        if previous is not None and previous.in_flight:
+            self.bytes_in_flight -= previous.size
         self._sent.add(
             SentPacket(
                 pn=pn,
@@ -81,7 +93,7 @@ class Recovery:
             self._sent.pop(pkt.pn)
             if pkt.in_flight:
                 self.bytes_in_flight -= pkt.size
-        self.largest_acked = max(self.largest_acked, ack.largest)
+        self.largest_acked = max(self.largest_acked, max(pkt.pn for pkt in acked))
 
         # spec 03 section 6 step 4: tell congestion control about the acks, then
         # detect new losses (which may cut the window once for this flight).
@@ -107,7 +119,7 @@ class Recovery:
         for pkt in self._sent.older_than_or_equal(self.largest_acked):
             if (
                 self.largest_acked - pkt.pn >= K_PACKET_THRESHOLD
-                or now - pkt.time_sent >= loss_delay
+                or pkt.time_sent + loss_delay <= now
             ):
                 lost.append(pkt)
             else:
@@ -119,7 +131,15 @@ class Recovery:
                 self.bytes_in_flight -= pkt.size
 
         # spec 03 section 6 step 8: remember what we declared lost (bounded deque).
-        self.lost_pns.extend(pkt.pn for pkt in lost)
+        if lost:
+            for pkt in lost:
+                self.lost_pns.append(pkt.pn)
+                self._lost_min = (
+                    pkt.pn if self._lost_min is None else min(self._lost_min, pkt.pn)
+                )
+                self._lost_max = (
+                    pkt.pn if self._lost_max is None else max(self._lost_max, pkt.pn)
+                )
 
         if lost:
             # Many losses in one flight still cause ONE NewReno reduction.
@@ -127,7 +147,7 @@ class Recovery:
             # C4: a NewReno cut may fall below the bytes still in flight. Keep the
             # window at least one packet above them so the simulator invariant holds.
             self._cc.cwnd = max(
-                self._cc.cwnd, self.bytes_in_flight - K_MAX_DATAGRAM
+                self._cc.cwnd, self.bytes_in_flight - self.config.max_datagram_size
             )
             self._sync_cwnd()
 
@@ -140,15 +160,23 @@ class Recovery:
         A pn is counted once: it leaves ``lost_pns`` as soon as an ACK covers it, so a
         duplicated ACK cannot raise the counter twice.
         """
-        if not self.lost_pns:
+        if not self.lost_pns or self._lost_min is None or self._lost_max is None:
+            return
+        if ack.largest < self._lost_min or ack.ranges[-1][0] > self._lost_max:
             return
         still_lost: deque[int] = deque(maxlen=MAX_LOST_PNS)
+        new_min: int | None = None
+        new_max: int | None = None
         for pn in self.lost_pns:
             if any(start <= pn <= end for start, end in ack.ranges):
                 self.spurious_losses += 1
             else:
                 still_lost.append(pn)
+                new_min = pn if new_min is None else min(new_min, pn)
+                new_max = pn if new_max is None else max(new_max, pn)
         self.lost_pns = still_lost
+        self._lost_min = new_min
+        self._lost_max = new_max
 
     def _sync_cwnd(self) -> None:
         """Mirror NewReno's plain attributes for the rest of the connection."""
@@ -157,8 +185,13 @@ class Recovery:
 
     def on_timeout(self, now: float) -> list[SentPacket]:
         """Time-threshold losses if loss_time is due; else a PTO (returns [], sets probe_needed)."""
-        if self.loss_time is not None and self.loss_time <= now:
-            return self.detect_lost(now)
+        if self.loss_time is not None:
+            if self.loss_time <= now:
+                return self.detect_lost(now)
+            return []
+        deadline = self.next_timeout()
+        if deadline is None or now < deadline:
+            return []
         # spec 03 section 6, step 7: a PTO does not declare anything lost.
         self.pto_count += 1
         self.probe_needed = True

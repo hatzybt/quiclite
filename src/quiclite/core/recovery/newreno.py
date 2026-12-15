@@ -12,8 +12,14 @@ K_MIN_CWND = 2 * K_MAX_DATAGRAM
 class NewReno:
     """Pure NewReno arithmetic (slow start, congestion avoidance, one cut per flight)."""
 
-    def __init__(self) -> None:
-        self.cwnd: int = K_INITIAL_CWND
+    def __init__(
+        self,
+        max_datagram_size: int = K_MAX_DATAGRAM,
+        initial_cwnd_packets: int = 10,
+    ) -> None:
+        self.max_datagram_size: int = max_datagram_size
+        self.min_cwnd: int = 2 * max_datagram_size
+        self.cwnd: int = initial_cwnd_packets * max_datagram_size
         self.ssthresh: float = float("inf")
         self.recovery_start_time: float | None = None
 
@@ -30,14 +36,15 @@ class NewReno:
             if self.cwnd < self.ssthresh:
                 self.cwnd += packet.size
             else:
-                self.cwnd += K_MAX_DATAGRAM * packet.size // self.cwnd
+                self.cwnd += self.max_datagram_size * packet.size // self.cwnd
 
     def on_packets_lost(self, packets: list[SentPacket], now: float) -> None:
         """Cut the window once per flight: only if a lost packet is newer than recovery."""
-        if not packets:
+        in_flight = [packet for packet in packets if packet.in_flight]
+        if not in_flight:
             return
-        largest_lost_sent = max(packet.time_sent for packet in packets)
+        largest_lost_sent = max(packet.time_sent for packet in in_flight)
         if self.recovery_start_time is None or largest_lost_sent > self.recovery_start_time:
             self.recovery_start_time = now
-            self.ssthresh = max(self.cwnd // 2, K_MIN_CWND)
+            self.ssthresh = max(self.cwnd // 2, self.min_cwnd)
             self.cwnd = int(self.ssthresh)

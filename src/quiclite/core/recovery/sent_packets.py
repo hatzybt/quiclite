@@ -13,9 +13,11 @@ class SentPackets:
         self._packets: dict[int, SentPacket] = {}
 
     def add(self, pkt: SentPacket) -> None:
+        """Record a sent packet by its packet number."""
         self._packets[pkt.pn] = pkt
 
     def pop(self, pn: int) -> SentPacket | None:
+        """Remove and return the packet with number ``pn``, or None if absent."""
         return self._packets.pop(pn, None)
 
     def in_ranges(self, ranges: tuple[tuple[int, int], ...]) -> list[SentPacket]:
@@ -36,7 +38,9 @@ class SentPackets:
         return len(self._packets)
 
     def any_ack_eliciting(self) -> bool:
+        """True if at least one tracked packet is ack-eliciting."""
         return any(pkt.ack_eliciting for pkt in self._packets.values())
 
     def values(self) -> ValuesView[SentPacket]:
+        """Live view over all currently tracked packets."""
         return self._packets.values()

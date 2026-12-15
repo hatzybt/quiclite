@@ -57,7 +57,43 @@ def test_stream03_rejected_new_stream_does_not_leak_phantom_entry() -> None:
     with pytest.raises(ReceiveWindowExceeded):
         mgr.on_stream_frame(StreamFrame(404, 0, b"x" * 1025))
     assert 404 not in mgr._streams
-    assert mgr._total_buffered == 0
+    assert mgr._total_window_used == 0
+
+
+def test_stream04_max_concurrent_streams_blocks_zero_byte_flood() -> None:
+    """STREAM-04 / ADR 0011: empty-frame stream flood is capped at Config.max_concurrent_streams."""
+    mgr = StreamManager(False, Config(max_concurrent_streams=8))
+    for i in range(8):
+        mgr.on_stream_frame(StreamFrame(i * 4, 0, b"", fin=False))
+    assert len(mgr._streams) == 8
+
+    with pytest.raises(ReceiveWindowExceeded):
+        mgr.on_stream_frame(StreamFrame(8 * 4, 0, b"", fin=False))
+    assert 32 not in mgr._streams
+    with pytest.raises(ReceiveWindowExceeded):
+        mgr.check_frames([StreamFrame(8 * 4, 0, b"", fin=False)])
+
+
+def test_stream05_multi_stream_ooo_highest_offset_never_deadlocks() -> None:
+    """STREAM-05 / ADR 0011: filling offset-0 gaps uses 0 extra window and drains all streams."""
+    mgr = StreamManager(False, Config(stream_recv_window=1000, conn_recv_window=4000))
+    # 4 streams each lose [0, 200) and receive [200, 1000) -> 4 * 1000 = 4000 (window 100% full).
+    for sid in (0, 4, 8, 12):
+        mgr.on_stream_frame(StreamFrame(sid, 200, b"B" * 800, fin=True))
+    assert mgr._total_window_used == 4000
+    assert mgr.read_ready() == []
+
+    # A 5th stream trying to reserve beyond conn_recv_window is rejected upfront.
+    with pytest.raises(ReceiveWindowExceeded):
+        mgr.on_stream_frame(StreamFrame(16, 200, b"B" * 800, fin=True))
+
+    # Every missing offset-0 packet fits with 0 extra window and drains cleanly.
+    for sid in (0, 4, 8, 12):
+        mgr.on_stream_frame(StreamFrame(sid, 0, b"A" * 200, fin=False))
+    ready = mgr.read_ready()
+    assert len(ready) == 4
+    assert all(data == b"A" * 200 + b"B" * 800 and fin is True for _sid, data, fin in ready)
+    assert mgr._total_window_used == 0
 
 
 def test_stream06_pop_frames_respects_large_and_fin_only_budgets() -> None:

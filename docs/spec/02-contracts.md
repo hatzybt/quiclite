@@ -194,8 +194,9 @@ class Config:
     max_ack_delay: float = 0.025          # seconds
     idle_timeout: float = 30.0            # seconds
     stream_recv_window: int = 1 << 20     # bytes buffered per stream
-    conn_recv_window: int = 4 << 20       # bytes buffered per connection
+    conn_recv_window: int = 4 << 20       # bytes reserved across all streams (ADR 0011)
     encrypt: bool = True                  # False = plaintext test mode (week 2 only)
+    max_concurrent_streams: int = 256     # max tracked streams per connection (ADR 0011)
 
 
 @dataclass

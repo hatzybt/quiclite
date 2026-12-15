@@ -13,6 +13,7 @@ class RecvStream:
         self.stream_id = stream_id
         self.window = window
         self.read_offset = 0
+        self.highest_offset = 0
         self.final_size: int | None = None
         self._segments: list[tuple[int, bytes]] = []
         self._buffered = 0
@@ -23,22 +24,20 @@ class RecvStream:
         if offset < 0:
             raise ProtocolError(f"stream offset must be non-negative: {offset}")
         end = offset + len(data)
-        highest_received = self.read_offset
-        if self._segments:
-            last_start, last_data = self._segments[-1]
-            highest_received = max(highest_received, last_start + len(last_data))
         if self.final_size is not None:
             if end > self.final_size:
                 raise ProtocolError("stream frame reaches past final size")
             if fin and end != self.final_size:
                 raise ProtocolError("stream FIN disagrees with final size")
-        elif fin and end < highest_received:
+        elif fin and end < self.highest_offset:
             raise ProtocolError("stream FIN is behind already received data")
         if end > self.read_offset + self.window:
             raise ReceiveWindowExceeded("stream frame does not fit the receive window")
         start = max(offset, self.read_offset)
         if start < end:
             self._store(start, data[start - offset :])
+        if end > self.highest_offset:
+            self.highest_offset = end
         if fin and self.final_size is None:
             self.final_size = end
 
@@ -85,6 +84,10 @@ class RecvStream:
     def buffered_bytes(self) -> int:
         """Number of out-of-order bytes currently stored (not yet readable)."""
         return self._buffered
+
+    def window_used(self) -> int:
+        """Connection receive window reserved by this stream (highest_offset - read_offset)."""
+        return self.highest_offset - self.read_offset
 
     def _store(self, start: int, data: bytes) -> None:
         """Store [start, start + len(data)), checking overlaps and merging touching segments."""

@@ -46,8 +46,9 @@ def test_per_stream_window_error() -> None:
 
 
 def test_connection_window_error_stores_nothing() -> None:
+    # ADR 0011 highest-offset accounting: [2,4) reserves 4 bytes and [2,6) reserves 6 bytes = 10.
     manager = StreamManager(
-        is_client=True, config=Config(conn_recv_window=8, stream_recv_window=100)
+        is_client=True, config=Config(conn_recv_window=10, stream_recv_window=100)
     )
     manager.on_stream_frame(StreamFrame(0, 2, b"cd"))
     manager.on_stream_frame(StreamFrame(4, 2, b"wxyz"))
@@ -57,7 +58,7 @@ def test_connection_window_error_stores_nothing() -> None:
     assert 8 not in manager._streams
     assert manager.read_ready() == []
 
-    # The two accepted frames are still intact.
+    # The two accepted frames are still intact, and filling their offset-0 gaps uses 0 extra window.
     manager.on_stream_frame(StreamFrame(0, 0, b"ab"))
     assert manager.read_ready() == [(0, b"abcd", False)]
     manager.on_stream_frame(StreamFrame(4, 0, b"ab"))

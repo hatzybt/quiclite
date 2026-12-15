@@ -1,7 +1,6 @@
 """StreamManager: owns all streams of one connection (owner B)."""
 from __future__ import annotations
 
-from bisect import bisect_left
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -37,7 +36,7 @@ class StreamManager:
         self.is_client = is_client
         self.config = config
         self._streams: dict[int, _StreamState] = {}
-        self._total_buffered = 0
+        self._total_window_used = 0
         self._next_stream_id = 0 if is_client else 1
         # Ranges already handed to the caller; a pending range overlapping one of
         # these is data being retransmitted (it was popped, then reported lost).
@@ -177,33 +176,11 @@ class StreamManager:
                     index = 0
         return frames
 
-    @staticmethod
-    def _bytes_frame_would_add(
-        recv: RecvStream, offset: int, data: bytes
-    ) -> int:
-        """How many NEW buffered bytes [offset, offset+len(data)) would add to recv."""
-        start = max(offset, recv.read_offset)
-        end = offset + len(data)
-        if start >= end:
-            return 0
-        segs = recv._segments
-        idx = bisect_left(segs, start, key=lambda seg: seg[0])
-        lo = idx - 1 if idx > 0 and segs[idx - 1][0] + len(segs[idx - 1][1]) > start else idx
-        already = 0
-        for pos in range(lo, len(segs)):
-            seg_start, seg_data = segs[pos]
-            if seg_start >= end:
-                break
-            low = max(start, seg_start)
-            high = min(end, seg_start + len(seg_data))
-            if low < high:
-                already += high - low
-        return (end - start) - already
-
     def check_frames(self, frames: Sequence[StreamFrame]) -> None:
-        """Verify all STREAM frames fit stream and connection windows before storing any."""
+        """Verify all STREAM frames fit stream/conn windows and stream cap before storing."""
         extra_total = 0
-        staged: dict[int, list[list[int]]] = {}
+        staged_highest: dict[int, int] = {}
+        new_streams: set[int] = set()
         for frame in frames:
             if not _is_valid_stream_id(frame.stream_id):
                 raise ProtocolError(f"invalid stream id: {frame.stream_id}")
@@ -212,27 +189,25 @@ class StreamManager:
             end = frame.offset + len(frame.data)
             state = self._streams.get(frame.stream_id)
             if state is None:
+                if (
+                    frame.stream_id not in new_streams
+                    and len(self._streams) + len(new_streams) >= self.config.max_concurrent_streams
+                ):
+                    raise ReceiveWindowExceeded("max concurrent streams exceeded")
+                new_streams.add(frame.stream_id)
                 read_offset = 0
                 window = self.config.stream_recv_window
-                base_added = len(frame.data)
+                cur_highest = staged_highest.get(frame.stream_id, 0)
             else:
                 read_offset = state.recv.read_offset
                 window = state.recv.window
-                base_added = self._bytes_frame_would_add(state.recv, frame.offset, frame.data)
+                cur_highest = staged_highest.get(frame.stream_id, state.recv.highest_offset)
             if end > read_offset + window:
                 raise ReceiveWindowExceeded("stream frame does not fit the receive window")
-            start = max(frame.offset, read_offset)
-            if start < end:
-                seen = staged.setdefault(frame.stream_id, [])
-                overlap = 0
-                for s_start, s_end in seen:
-                    lo = max(start, s_start)
-                    hi = min(end, s_end)
-                    if lo < hi:
-                        overlap += hi - lo
-                extra_total += max(0, base_added - overlap)
-                _insert_range(seen, start, end)
-            if self._total_buffered + extra_total > self.config.conn_recv_window:
+            if end > cur_highest:
+                extra_total += end - cur_highest
+                staged_highest[frame.stream_id] = end
+            if self._total_window_used + extra_total > self.config.conn_recv_window:
                 raise ReceiveWindowExceeded("connection receive window exceeded")
 
     def on_stream_frame(self, frame: StreamFrame) -> None:
@@ -241,36 +216,37 @@ class StreamManager:
             raise ProtocolError(f"invalid stream id: {frame.stream_id}")
         if frame.offset < 0:
             raise ProtocolError(f"negative stream offset: {frame.offset}")
+        end = frame.offset + len(frame.data)
         state = self._streams.get(frame.stream_id)
         if state is None:
-            # A fresh RecvStream has read_offset 0 and no buffered segments.
-            added = len(frame.data)
-            if self._total_buffered + added > self.config.conn_recv_window:
+            if len(self._streams) >= self.config.max_concurrent_streams:
+                raise ReceiveWindowExceeded("max concurrent streams exceeded")
+            if self._total_window_used + end > self.config.conn_recv_window:
                 raise ReceiveWindowExceeded("connection receive window exceeded")
             recv = RecvStream(frame.stream_id, self.config.stream_recv_window)
             recv.on_frame(frame.offset, frame.data, frame.fin)
             self._streams[frame.stream_id] = _StreamState(
                 send=SendStream(frame.stream_id), recv=recv
             )
-            self._total_buffered += recv.buffered_bytes()
+            self._total_window_used += recv.window_used()
             return
 
-        before = state.recv.buffered_bytes()
-        added = self._bytes_frame_would_add(state.recv, frame.offset, frame.data)
+        before = state.recv.window_used()
+        added = max(0, end - state.recv.highest_offset)
         # Check before storing: a rejected frame must change no stream state.
-        if self._total_buffered + added > self.config.conn_recv_window:
+        if self._total_window_used + added > self.config.conn_recv_window:
             raise ReceiveWindowExceeded("connection receive window exceeded")
         state.recv.on_frame(frame.offset, frame.data, frame.fin)
-        self._total_buffered += state.recv.buffered_bytes() - before
+        self._total_window_used += state.recv.window_used() - before
 
     def read_ready(self) -> list[tuple[int, bytes, bool]]:
         """In-order bytes only: (stream_id, data, fin). fin is True exactly once per stream."""
         ready: list[tuple[int, bytes, bool]] = []
         for stream_id in sorted(self._streams):
             recv = self._streams[stream_id].recv
-            before = recv.buffered_bytes()
+            before = recv.window_used()
             data, fin = recv.read()
-            self._total_buffered -= before - recv.buffered_bytes()
+            self._total_window_used -= before - recv.window_used()
             if data or fin:
                 ready.append((stream_id, data, fin))
         return ready

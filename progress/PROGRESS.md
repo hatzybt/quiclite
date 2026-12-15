@@ -1,6 +1,6 @@
-# Progress report (generated 2026-12-15 12:12:40 - do not edit by hand)
+# Progress report (generated 2026-12-15 13:24:25 - do not edit by hand)
 
-**Overall: 97 / 116 required tasks done (83 %)**
+**Overall: 98 / 116 required tasks done (84 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
@@ -8,7 +8,7 @@
 | B | 15 | 0 | 0 | 2 |
 | C | 15 | 0 | 0 | 2 |
 | D | 12 | 0 | 0 | 2 |
-| E | 24 | 0 | 0 | 8 |
+| E | 25 | 0 | 0 | 7 |
 
 ## In progress
 - none
@@ -21,9 +21,10 @@
 - B: nothing ready
 - C: nothing ready
 - D: nothing ready
-- E: E-W6-03 - Plots
+- E: E-W6-04 - make bench regenerates everything
 
 ## Recently finished
+- E-W6-03 - Plots (2026-12-15 13:24:25)
 - E-W6-02 - Benchmark runner (human steps inside) (2026-12-15 12:12:40)
 - E-W6-01 - Scenario files for H1 to H5 (2026-12-15 11:47:21)
 - C-W6-01 - Sawtooth evidence (C3) (2026-12-15 11:15:27)
@@ -38,4 +39,3 @@
 - E-W5-01 - Soak tool with invariants and watchdog (2026-12-14 15:20:00)
 - D-W5-02 - Timer drift and resource cleanup (2026-12-14 15:08:19)
 - D-W5-01 - R7 blackhole (2026-12-14 14:54:10)
-- C-W5-03 - R8 duplicates, reordering and spurious loss counting (2026-12-14 14:35:30)

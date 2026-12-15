@@ -3869,3 +3869,67 @@ drop; the runner only last, and always through `--sim` first - a runner that onl
 cannot be tested at all by a student.
 
 ---
+
+## E-W6-03 - Plots
+_Finished: 2026-12-15 13:24:25_
+
+**Files**
+- bench/plot.py: replaced the `NotImplementedError` stub with the four plots (`plot_h1_timeline`, `plot_h2_p99`, `plot_h4_ttfb`, `plot_c3_cwnd`), the log readers (`read_json`, `read_jsonl`, `scenario_dir`, `run_logs`, `cells_of`), the CLI (`--results`, `--out`, `--scenarios`, `--only`, `--rtt`) and `make_plots`. matplotlib is imported lazily with `Agg`, so `--help` works on a machine without it.
+
+**What to do**
+A student with no AI can redo this in about 3 minutes, because the simulator needs no root.
+
+1. Make some logs (dry run, no root needed):
+   ```
+   python bench/run.py --scenario h1 --sim --out /tmp/plots_sim
+   python bench/run.py --scenario h4 --sim --out /tmp/plots_sim
+   python bench/run.py --scenario h2 --sim --out /tmp/plots_sim
+   ```
+   Expected: the last line of each run is `<ID>: <n> cells -> /tmp/plots_sim/<h*>`, for example
+   `H1: 2 cells -> /tmp/plots_sim/h1`. Each run takes 10 to 20 s.
+   Why: the plots may only use log files, so first there must be logs.
+
+2. Check the command line:
+   ```
+   python bench/plot.py --help
+   ```
+   Expected: usage text listing `--results`, `--out`, `--scenarios`, `--only`, `--rtt`, ending with
+   `Every plot is built from the logged runs, never from typed-in numbers.` Exit code 0.
+
+3. Draw the plots:
+   ```
+   python bench/plot.py --results /tmp/plots_sim --out /tmp/plots_sim/plots
+   ```
+   Expected:
+   ```
+   wrote /tmp/plots_sim/plots/h1_timeline.png
+   wrote /tmp/plots_sim/plots/h2_p99.png
+   wrote /tmp/plots_sim/plots/h4_ttfb.png
+   skipped c3_cwnd: no matching logs under /tmp/plots_sim
+   ```
+   The `skipped` line is correct: the simulator keeps its qlog in memory, so there is no
+   `.qlog` file to read.
+
+4. Draw the cwnd plot from the real qlog that is already committed:
+   ```
+   python bench/plot.py --results bench/results --out /tmp/plots_repo
+   ```
+   Expected: `wrote /tmp/plots_repo/c3_cwnd.png` and three `skipped ...` lines for the H plots
+   (the real H1/H2/H4 message logs have not been produced yet).
+
+5. Look at the pictures: `h1_timeline.png` has one panel per transport, a point per delivered
+   message (x = send time + latency, y = stream id) and a dashed vertical line where the packet
+   was dropped; in QUIC-lite only stream 0 has a gap there. `h2_p99.png` has one line per
+   transport, `h4_ttfb.png` one bar per transport with p25-p75 error bars, `c3_cwnd.png` the
+   `cwnd`, `ssthresh` and `bytes_in_flight` curves of the sender.
+
+6. When the real runs exist (a human with root runs `sudo python bench/run.py --scenario h1
+   --out bench/results/h1` and so on), `python bench/plot.py` with no arguments reads
+   `bench/results` and writes the PNGs next to it - that is what gate G6 checks.
+
+Why it is built this way: `scenario_dir()` finds a result folder through its `meta.json`, so the
+same script works whether `--results` points at `bench/results`, at `bench/results/h1` or at a
+`/tmp` dry run. Every reader is tolerant: a missing log means a skipped plot and a printed
+message, never a traceback.
+
+---

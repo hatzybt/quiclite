@@ -1,10 +1,10 @@
-# Progress report (generated 2026-12-15 13:49:39 - do not edit by hand)
+# Progress report (generated 2026-12-15 14:01:23 - do not edit by hand)
 
 **Overall: 100 / 116 required tasks done (86 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
-| A | 31 | 0 | 0 | 5 |
+| A | 31 | 0 | 1 | 4 |
 | B | 15 | 0 | 0 | 2 |
 | C | 15 | 0 | 0 | 2 |
 | D | 12 | 0 | 0 | 2 |
@@ -14,10 +14,10 @@
 - none
 
 ## Blocked
-- none
+- A-W6-99 - Gate G6
 
 ## Next ready task per role
-- A: A-W6-99 - Gate G6
+- A: nothing ready
 - B: nothing ready
 - C: nothing ready
 - D: nothing ready

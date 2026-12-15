@@ -3634,3 +3634,94 @@ otherwise the number says nothing. Step 6 exists because the whole bench is 30 m
 per-call numbers are the only way to see what the change really saved.
 
 ---
+
+## C-W6-01 - Sawtooth evidence (C3)
+_Finished: 2026-12-15 11:15:27_
+
+**Files**
+- `docs/report/congestion-evidence.md`: new. Where the data comes from (commit, netem
+  settings), 10 sample rows, the sawtooth verdict with peak/trough/reduction numbers, the
+  proof that every reduction lands on the C4 clamp, the goodput table against the 70 % target
+  and against TCP, and what the follow-up ADR/task must decide.
+- `progress/journal/C-W6-01.md`: this journal.
+
+**What to do**
+1. Read the spec row you are proving, so you know the target.
+   `sed -n '/| C3 /p;/| C4 /p' docs/spec/04-test-catalog.md`
+   Expected: C3 wants "Sawtooth visible; goodput at least 70 % of link rate", C4 wants
+   `bytes_in_flight <= cwnd + 1 packet`.
+
+2. Read the run's own description, so you know the link you are analysing.
+   ```bash
+   cat bench/results/first_run/summary.json
+   cat bench/results/first_run/netem_setup.txt
+   ```
+   Expected: `rate_mbit: 20`, `rtt_ms: 50`, `loss_percent: 1`, `goodput_mbps: 13.01`,
+   `commit: 8ef73be...`, and the `tc` line `netem delay 25.000ms loss 1% rate 20mbit limit 100`.
+
+3. Print 10 sample rows of the trace (the task's step 1). Save this as `/tmp/c3_extract.py`:
+   ```python
+   import json
+   from pathlib import Path
+   events = [json.loads(l) for l in Path("bench/results/first_run/quic.qlog").read_text().splitlines() if l.strip()]
+   rows = [(e["t"], e["data"]["cwnd"], e["data"]["ssthresh"], e["data"]["bytes_in_flight"])
+           for e in events if e["name"] == "metrics"]
+   t0 = rows[0][0]
+   print(f"{len(rows)} metrics events, {rows[-1][0]-t0:.3f} s of transfer")
+   for k in range(10):
+       t, cwnd, ssthresh, flight = rows[k * (len(rows) - 1) // 9]
+       print(f"{t-t0:7.3f} {cwnd:7d} {ssthresh:9.1f} {flight:9d}")
+   ```
+   `python scripts/agentkit.py run -- python /tmp/c3_extract.py`
+   Expected first line: `7236 metrics events, 2.602 s of transfer`, then rows starting
+   `0.000 13200 inf 1200` and ending `2.602 69867 36475.0 0`.
+
+4. Count the sawtooth (step 2's numbers):
+   ```bash
+   python -c "
+   import json; from pathlib import Path
+   ev=[json.loads(l) for l in Path('bench/results/first_run/quic.qlog').read_text().splitlines() if l.strip()]
+   rows=[(e['t'],e['data']['cwnd']) for e in ev if e['name']=='metrics']
+   drops=[(rows[i-1][1]-rows[i][1]) for i in range(1,len(rows)) if rows[i][1]<rows[i-1][1]]
+   print('peak', max(r[1] for r in rows), 'final', rows[-1][1], 'reductions', len(drops),
+         'mean drop', round(sum(drops)/len(drops),1))
+   "
+   ```
+   Expected: `peak 118800 final 69867 reductions 19 mean drop 4187.1`.
+
+5. Find out *why* the drops are tiny - check whether they land on the C4 clamp:
+   ```bash
+   python -c "
+   import json; from pathlib import Path
+   ev=[json.loads(l) for l in Path('bench/results/first_run/quic.qlog').read_text().splitlines() if l.strip()]
+   rows=[(e['t'],e['data']['cwnd'],e['data']['bytes_in_flight']) for e in ev if e['name']=='metrics']
+   d=[i for i in range(1,len(rows)) if rows[i][1]<rows[i-1][1]]
+   print('drops on cwnd == in_flight-1200:', sum(1 for i in d if rows[i][2]-1200>0 and rows[i][1]==rows[i][2]-1200), 'of', len(d))
+   "
+   ```
+   Expected: `drops on cwnd == in_flight-1200: 19 of 19`, which points at
+   `cwnd = max(cwnd, bytes_in_flight - K_MAX_DATAGRAM)` in
+   `src/quiclite/core/recovery/loss.py`.
+
+6. Get the goodput percentages from `summary.json` (do not recompute them by hand):
+   `python -c "import json;s=json.load(open('bench/results/first_run/summary.json'));print(s['quic']['goodput_mbps'], s['tcp']['goodput_mbps'], s['scenario']['rate_mbit'])"`
+   Expected: `13.01 17.287 20` -> 65.0 % for QUIC-lite against a 70 % target.
+
+7. Write `docs/report/congestion-evidence.md` with: the source and settings, the 10 sample
+   rows, the verdict "no sawtooth" with peak/trough/reductions, the clamp evidence, the
+   goodput table, and the reason no code was changed (the fix is outside `Files:` and needs an
+   ADR because it conflicts with spec row C4).
+
+8. Run the task's own gate and the repository gate:
+   ```bash
+   python scripts/agentkit.py run -- test -s docs/report/congestion-evidence.md   # exit 0
+   python scripts/agentkit.py run -- make check                                   # 542 passed
+   ```
+
+Why this order: the spec row tells you what counts as success (step 1), the run's metadata
+tells you which link the numbers belong to (step 2), the samples make the shape visible
+(step 3), the counts turn the shape into numbers (step 4), and only then is it worth asking
+why - which is where the clamp shows up (step 5). Writing the document before step 5 would
+have produced "19 reductions, looks like a sawtooth", which is the opposite of the truth.
+
+---

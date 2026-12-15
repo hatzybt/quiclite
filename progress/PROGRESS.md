@@ -1,12 +1,12 @@
-# Progress report (generated 2026-12-15 10:49:16 - do not edit by hand)
+# Progress report (generated 2026-12-15 11:15:27 - do not edit by hand)
 
-**Overall: 94 / 116 required tasks done (81 %)**
+**Overall: 95 / 116 required tasks done (81 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
 | A | 31 | 0 | 0 | 5 |
 | B | 15 | 0 | 0 | 2 |
-| C | 14 | 0 | 0 | 3 |
+| C | 15 | 0 | 0 | 2 |
 | D | 12 | 0 | 0 | 2 |
 | E | 22 | 0 | 0 | 10 |
 
@@ -19,11 +19,12 @@
 ## Next ready task per role
 - A: nothing ready
 - B: nothing ready
-- C: C-W6-01 - Sawtooth evidence (C3)
+- C: nothing ready
 - D: nothing ready
 - E: E-W6-01 - Scenario files for H1 to H5
 
 ## Recently finished
+- C-W6-01 - Sawtooth evidence (C3) (2026-12-15 11:15:27)
 - B-W6-01 - Profile streams under load (2026-12-15 10:49:16)
 - A-W6-02 - Remove hotspots found by profiling (2026-12-15 10:34:45)
 - A-W6-01 - qlog completeness (2026-12-15 09:29:29)
@@ -38,4 +39,3 @@
 - C-W5-03 - R8 duplicates, reordering and spurious loss counting (2026-12-14 14:35:30)
 - C-W5-02 - R4 ACK loss (2026-12-14 10:47:15)
 - C-W5-01 - R5 tail loss and PTO timing (2026-12-14 10:42:02)
-- B-W5-01 - Overlapping retransmits, FIN reordering, zero-length FIN (2026-12-14 10:08:03)

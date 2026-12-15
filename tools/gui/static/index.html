@@ -3,79 +3,78 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark light" />
+  <meta name="theme-color" id="theme-color-meta" content="#0d0d0f" />
   <title>QUIC-lite · Live Transport Lab</title>
   <link rel="stylesheet" href="/static/app.css" />
 </head>
 <body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
-        <span class="brand-mark" aria-hidden="true"></span>
-        <span class="brand-name">QUIC-lite</span>
-        <span class="sse-pill" id="sse-pill" title="Live event stream status">
-          <span class="sse-dot"></span>
-          <span id="sse-label">Connecting</span>
+        <h1 class="brand-name" translate="no">QUIC-lite</h1>
+        <span class="live-status" id="sse-pill" aria-live="polite">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="sse-label">Connecting…</span>
         </span>
       </div>
 
       <nav class="tabs" role="tablist" aria-label="Demo exhibits">
-        <button class="tab active" role="tab" aria-selected="true" data-tab="hol">
-          <span>HoL blocking</span><kbd>1</kbd>
+        <button type="button" class="tab active" role="tab" aria-selected="true" data-tab="hol">
+          HoL Blocking
         </button>
-        <button class="tab" role="tab" aria-selected="false" data-tab="congestion">
-          <span>Congestion</span><kbd>2</kbd>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="congestion">
+          Congestion
         </button>
-        <button class="tab" role="tab" aria-selected="false" data-tab="mitm">
-          <span>MITM security</span><kbd>3</kbd>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="mitm">
+          MITM Security
         </button>
-        <button class="tab" role="tab" aria-selected="false" data-tab="playground">
-          <span>Playground</span><kbd>4</kbd>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="playground">
+          Playground
         </button>
-        <button class="tab" role="tab" aria-selected="false" data-tab="benchmarks">
-          <span>Benchmarks</span><kbd>5</kbd>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="benchmarks">
+          Benchmarks
         </button>
       </nav>
 
       <div class="topbar-actions">
-        <button class="btn btn-subtle" id="theme-toggle" title="Switch theme (T)">
-          <span id="theme-label">Projector light</span>
-          <kbd>T</kbd>
+        <button type="button" class="btn btn-ghost" id="theme-toggle" title="Toggle theme (T)">
+          <span id="theme-label">Light</span>
         </button>
       </div>
     </div>
   </header>
 
-  <main class="workspace">
+  <main class="workspace" id="main-content" tabindex="-1">
     <!-- ================================================================ -->
     <!-- TAB 1: HEAD-OF-LINE BLOCKING                                     -->
     <!-- ================================================================ -->
-    <section class="view active" id="view-hol" role="tabpanel">
-      <div class="control-bar">
-        <div class="control-group">
-          <button class="btn btn-danger" id="hol-drop-btn">
-            <span>Drop stream <span id="hol-drop-label">0</span> packet</span>
-            <kbd>D</kbd>
+    <section class="view active" id="view-hol" role="tabpanel" aria-label="Head-of-line blocking">
+      <div class="toolbar">
+        <div class="toolbar-group">
+          <button type="button" class="btn btn-danger" id="hol-drop-btn" title="Shortcut: D">
+            Drop Stream <span id="hol-drop-label">0</span> Packet
           </button>
-          <button class="btn btn-primary" id="hol-toggle-btn">
+          <button type="button" class="btn btn-primary" id="hol-toggle-btn" title="Shortcut: Space">
             <span id="hol-toggle-label">Start</span>
-            <kbd>Space</kbd>
           </button>
-          <button class="btn btn-subtle" id="hol-reset-btn">
-            <span>Reset</span>
-            <kbd>R</kbd>
+          <button type="button" class="btn btn-ghost" id="hol-reset-btn" title="Shortcut: R">
+            Reset
           </button>
         </div>
 
-        <div class="control-group">
+        <div class="toolbar-group">
           <label class="field">
-            <span>Target stream</span>
-            <select id="hol-target-select"></select>
+            <span>Target</span>
+            <select id="hol-target-select" name="hol_target"></select>
           </label>
           <label class="field">
             <span>Preset</span>
-            <select id="hol-preset-select"></select>
+            <select id="hol-preset-select" name="hol_preset"></select>
           </label>
-          <span class="clock-readout mono" id="hol-clock">0.0 s / 60 s</span>
+          <span class="clock-readout mono" id="hol-clock">0.0&nbsp;s / 60&nbsp;s</span>
         </div>
       </div>
 
@@ -92,103 +91,98 @@
         </div>
         <div class="kpi">
           <span class="kpi-label">TCP latency (p50 / p99)</span>
-          <span class="kpi-value mono" id="kpi-tcp-lat">0 / 0 ms</span>
-          <span class="kpi-sub">Single byte stream</span>
+          <span class="kpi-value mono" id="kpi-tcp-lat">0 / 0&nbsp;ms</span>
+          <span class="kpi-sub">Single ordered byte stream</span>
         </div>
         <div class="kpi">
           <span class="kpi-label">QUIC-lite latency (p50 / p99)</span>
-          <span class="kpi-value mono" id="kpi-quic-lat">0 / 0 ms</span>
-          <span class="kpi-sub" id="kpi-quic-drop">No packet dropped yet</span>
+          <span class="kpi-value mono" id="kpi-quic-lat">0 / 0&nbsp;ms</span>
+          <span class="kpi-sub" id="kpi-quic-drop">Press D to inject drop</span>
         </div>
       </div>
 
       <div class="split-panels">
-        <div class="panel">
-          <div class="panel-head">
+        <div class="surface">
+          <div class="section-head">
             <div>
-              <h2>TCP single TLS connection</h2>
-              <p class="panel-note">All streams share one ordered byte stream; one loss pauses every stream.</p>
+              <h2>TCP Single TLS Connection</h2>
+              <p class="section-note">One loss pauses every multiplexed stream.</p>
             </div>
-            <span class="badge badge-tcp" id="hol-tcp-badge">Userspace TCP stall proxy</span>
+            <span class="meta-tag" id="hol-tcp-badge">Userspace TCP stall proxy</span>
           </div>
           <div class="stream-list" id="hol-tcp-bars"></div>
         </div>
 
-        <div class="panel">
-          <div class="panel-head">
+        <div class="surface">
+          <div class="section-head">
             <div>
-              <h2>QUIC-lite single UDP connection</h2>
-              <p class="panel-note">Independent per-stream reassembly; only the dropped stream waits for retransmission.</p>
+              <h2>QUIC-lite Single UDP Connection</h2>
+              <p class="section-note">Only the dropped stream waits for retransmission.</p>
             </div>
-            <span class="badge badge-quic" id="hol-quic-badge">Real quiclite.Connection</span>
+            <span class="meta-tag" id="hol-quic-badge" translate="no">Real quiclite.Connection</span>
           </div>
           <div class="stream-list" id="hol-quic-bars"></div>
         </div>
       </div>
 
-      <div class="panel scope-panel">
-        <div class="panel-head">
+      <div class="surface">
+        <div class="section-head">
           <div>
-            <h2>Live delivery oscilloscope (last 12 seconds)</h2>
-            <p class="panel-note">Each dot is one delivered message; crimson vertical bars mark injected packet drops.</p>
+            <h2>Live Delivery Timeline (12&nbsp;s Window)</h2>
+            <p class="section-note">Each dot is one delivered message; red lines mark injected drops.</p>
           </div>
           <div class="legend">
-            <span class="legend-item"><i class="swatch swatch-tcp"></i>TCP delivery</span>
-            <span class="legend-item"><i class="swatch swatch-quic"></i>QUIC-lite delivery</span>
-            <span class="legend-item"><i class="swatch swatch-loss"></i>Injected drop</span>
+            <span class="legend-item"><i class="swatch swatch-tcp" aria-hidden="true"></i>TCP</span>
+            <span class="legend-item"><i class="swatch swatch-quic" aria-hidden="true"></i>QUIC-lite</span>
+            <span class="legend-item"><i class="swatch swatch-loss" aria-hidden="true"></i>Drop</span>
           </div>
         </div>
-        <div class="canvas-well">
-          <canvas id="hol-timeline-canvas" height="220"></canvas>
-        </div>
-        <div class="event-strip mono" id="hol-events"></div>
+        <canvas id="hol-timeline-canvas" height="220"></canvas>
+        <div class="event-strip mono" id="hol-events" aria-live="polite"></div>
       </div>
     </section>
 
     <!-- ================================================================ -->
     <!-- TAB 2: CONGESTION CONTROL & RECOVERY                             -->
     <!-- ================================================================ -->
-    <section class="view" id="view-congestion" role="tabpanel">
-      <div class="control-bar">
-        <div class="control-group">
-          <button class="btn btn-primary" id="cc-toggle-btn">
-            <span id="cc-toggle-label">Start transfer</span>
-            <kbd>Space</kbd>
+    <section class="view" id="view-congestion" role="tabpanel" aria-label="Congestion control">
+      <div class="toolbar">
+        <div class="toolbar-group">
+          <button type="button" class="btn btn-primary" id="cc-toggle-btn" title="Shortcut: Space">
+            <span id="cc-toggle-label">Start Transfer</span>
           </button>
-          <button class="btn btn-subtle" id="cc-reset-btn">
-            <span>Reset</span>
-            <kbd>R</kbd>
+          <button type="button" class="btn btn-ghost" id="cc-reset-btn" title="Shortcut: R">
+            Reset
           </button>
-          <button class="btn btn-danger" id="cc-drop1-btn">
-            <span>Drop 1 packet</span>
-            <kbd>D</kbd>
+          <button type="button" class="btn btn-danger" id="cc-drop1-btn" title="Shortcut: D">
+            Drop 1 Packet
           </button>
-          <button class="btn btn-subtle" id="cc-drop3-btn">Drop 3 burst</button>
-          <button class="btn btn-subtle" id="cc-blackhole-btn">Blackhole 1.2 s</button>
+          <button type="button" class="btn btn-ghost" id="cc-drop3-btn">Drop 3 Burst</button>
+          <button type="button" class="btn btn-ghost" id="cc-blackhole-btn">Blackhole 1.2&nbsp;s</button>
         </div>
 
-        <div class="control-group">
+        <div class="toolbar-group">
           <label class="field">
             <span>Scenario</span>
-            <select id="cc-preset-select"></select>
+            <select id="cc-preset-select" name="cc_preset"></select>
           </label>
           <label class="field">
             <span>Speed</span>
-            <select id="cc-speed-select">
+            <select id="cc-speed-select" name="cc_speed">
               <option value="0.5">0.5x</option>
               <option value="1" selected>1x</option>
               <option value="2">2x</option>
             </select>
           </label>
-          <span class="clock-readout mono" id="cc-clock">t = 0.00 s</span>
+          <span class="clock-readout mono" id="cc-clock">t = 0.00&nbsp;s</span>
         </div>
       </div>
 
       <div class="kpi-strip">
         <div class="kpi">
-          <span class="kpi-label">Congestion window (cwnd)</span>
-          <span class="kpi-value tone-quic mono" id="kpi-cc-cwnd">0 B</span>
-          <span class="kpi-sub" id="kpi-cc-inflight">0 B in flight</span>
+          <span class="kpi-label">Congestion window (<span translate="no">cwnd</span>)</span>
+          <span class="kpi-value tone-quic mono" id="kpi-cc-cwnd">0&nbsp;B</span>
+          <span class="kpi-sub" id="kpi-cc-inflight">0&nbsp;B in flight</span>
         </div>
         <div class="kpi">
           <span class="kpi-label">Slow-start threshold</span>
@@ -197,49 +191,45 @@
         </div>
         <div class="kpi">
           <span class="kpi-label">Smoothed RTT</span>
-          <span class="kpi-value mono" id="kpi-cc-rtt">0.0 ms</span>
+          <span class="kpi-value mono" id="kpi-cc-rtt">0.0&nbsp;ms</span>
           <span class="kpi-sub" id="kpi-cc-blackhole">Link healthy</span>
         </div>
         <div class="kpi">
-          <span class="kpi-label">Delivered / Lost</span>
-          <span class="kpi-value mono" id="kpi-cc-goodput">0.00 Mbit/s</span>
+          <span class="kpi-label">Goodput &amp; Losses</span>
+          <span class="kpi-value mono" id="kpi-cc-goodput">0.00&nbsp;Mbit/s</span>
           <span class="kpi-sub" id="kpi-cc-losses">0 lost / 0 sent</span>
         </div>
       </div>
 
-      <div class="panel scope-panel">
-        <div class="panel-head">
+      <div class="surface">
+        <div class="section-head">
           <div>
-            <h2>NewReno congestion window &amp; in-flight bytes</h2>
-            <p class="panel-note">Plotted directly from Connection qlog metrics events (slow start, congestion avoidance, halving on loss).</p>
+            <h2>NewReno Window &amp; In-Flight Bytes</h2>
+            <p class="section-note">Live metrics from <span translate="no">qlog</span> events.</p>
           </div>
           <div class="legend">
-            <span class="legend-item"><i class="swatch swatch-quic"></i>cwnd</span>
-            <span class="legend-item"><i class="swatch swatch-tcp"></i>ssthresh</span>
-            <span class="legend-item"><i class="swatch swatch-fill"></i>bytes in flight</span>
-            <span class="legend-item"><i class="swatch swatch-loss"></i>packet lost</span>
+            <span class="legend-item"><i class="swatch swatch-quic" aria-hidden="true"></i>cwnd</span>
+            <span class="legend-item"><i class="swatch swatch-tcp" aria-hidden="true"></i>ssthresh</span>
+            <span class="legend-item"><i class="swatch swatch-fill" aria-hidden="true"></i>in flight</span>
+            <span class="legend-item"><i class="swatch swatch-loss" aria-hidden="true"></i>packet lost</span>
           </div>
         </div>
-        <div class="canvas-well">
-          <canvas id="cc-cwnd-canvas" height="270"></canvas>
-        </div>
+        <canvas id="cc-cwnd-canvas" height="270"></canvas>
       </div>
 
       <div class="split-panels split-asymmetric">
-        <div class="panel scope-panel">
-          <div class="panel-head">
-            <h2>Smoothed RTT trace (ms)</h2>
+        <div class="surface">
+          <div class="section-head">
+            <h2>Smoothed RTT (ms)</h2>
           </div>
-          <div class="canvas-well">
-            <canvas id="cc-rtt-canvas" height="150"></canvas>
-          </div>
+          <canvas id="cc-rtt-canvas" height="150"></canvas>
         </div>
 
-        <div class="panel">
-          <div class="panel-head">
-            <h2>Recovery log</h2>
+        <div class="surface">
+          <div class="section-head">
+            <h2>Recovery Log</h2>
           </div>
-          <div class="log-list mono" id="cc-log"></div>
+          <div class="log-list mono" id="cc-log" aria-live="polite"></div>
         </div>
       </div>
     </section>
@@ -247,31 +237,48 @@
     <!-- ================================================================ -->
     <!-- TAB 3: SECURITY / MITM EXHIBIT                                   -->
     <!-- ================================================================ -->
-    <section class="view" id="view-mitm" role="tabpanel">
-      <div class="control-bar">
+    <section class="view" id="view-mitm" role="tabpanel" aria-label="MITM security">
+      <div class="toolbar">
         <div class="segmented" role="group" aria-label="Authentication mode">
-          <button class="seg active" data-mitm-mode="unpinned_attack">Unpinned + MITM attack</button>
-          <button class="seg" data-mitm-mode="pinned_attack">Ed25519 pinned + MITM attack</button>
-          <button class="seg" data-mitm-mode="pinned_direct">Ed25519 pinned direct</button>
+          <button type="button" class="seg active" data-mitm-mode="unpinned_attack">Unpinned + MITM</button>
+          <button type="button" class="seg" data-mitm-mode="pinned_attack">Ed25519 Pinned + MITM</button>
+          <button type="button" class="seg" data-mitm-mode="pinned_direct">Ed25519 Pinned Direct</button>
         </div>
 
-        <div class="control-group">
+        <div class="toolbar-group">
           <label class="field">
-            <span>Secret message</span>
-            <input type="text" id="mitm-marker-input" value="SECRET-MARKER-do-not-leak" maxlength="80" />
+            <span>Secret</span>
+            <input
+              type="text"
+              id="mitm-marker-input"
+              name="mitm_marker"
+              value="SECRET-MARKER-do-not-leak"
+              placeholder="SECRET-MARKER…"
+              autocomplete="off"
+              spellcheck="false"
+              maxlength="80"
+            />
           </label>
           <label class="field">
             <span>Seed</span>
-            <input type="number" id="mitm-seed-input" value="42" min="1" max="9999" class="input-short" />
+            <input
+              type="number"
+              id="mitm-seed-input"
+              name="mitm_seed"
+              value="42"
+              min="1"
+              max="9999"
+              inputmode="numeric"
+              class="input-short"
+            />
           </label>
-          <button class="btn btn-primary" id="mitm-run-btn">
-            <span>Run handshake</span>
-            <kbd>R</kbd>
+          <button type="button" class="btn btn-primary" id="mitm-run-btn" title="Shortcut: R">
+            Run Handshake
           </button>
         </div>
       </div>
 
-      <div class="verdict-banner" id="mitm-verdict">
+      <div class="verdict-banner" id="mitm-verdict" aria-live="polite">
         <div>
           <h2 id="mitm-headline">MITM succeeded</h2>
           <p id="mitm-summary"></p>
@@ -279,10 +286,10 @@
         <span class="verdict-pill" id="mitm-pill">COMPROMISED</span>
       </div>
 
-      <div class="panel">
-        <div class="panel-head">
-          <h2>Handshake &amp; key-exchange flow</h2>
-          <span class="badge badge-neutral mono" id="mitm-elapsed">0.0 ms</span>
+      <div class="surface">
+        <div class="section-head">
+          <h2>Handshake &amp; Key-Exchange Flow</h2>
+          <span class="meta-tag mono" id="mitm-elapsed">0.0&nbsp;ms</span>
         </div>
         <div class="mitm-stage">
           <svg id="mitm-svg" viewBox="0 0 920 340" role="img" aria-label="Protocol sequence diagram"></svg>
@@ -290,16 +297,16 @@
       </div>
 
       <div class="split-panels">
-        <div class="panel">
-          <div class="panel-head">
-            <h2>Session key fingerprints &amp; observed plaintext</h2>
+        <div class="surface">
+          <div class="section-head">
+            <h2>Session Keys &amp; Observed Plaintext</h2>
           </div>
           <dl class="kv-grid mono" id="mitm-keys"></dl>
         </div>
 
-        <div class="panel">
-          <div class="panel-head">
-            <h2>Presentation transcript</h2>
+        <div class="surface">
+          <div class="section-head">
+            <h2>Presentation Transcript</h2>
           </div>
           <pre class="transcript mono" id="mitm-transcript"></pre>
         </div>
@@ -309,42 +316,40 @@
     <!-- ================================================================ -->
     <!-- TAB 4: INTERACTIVE PLAYGROUND                                    -->
     <!-- ================================================================ -->
-    <section class="view" id="view-playground" role="tabpanel">
-      <div class="control-bar">
-        <div class="control-group">
+    <section class="view" id="view-playground" role="tabpanel" aria-label="Interactive playground">
+      <div class="toolbar">
+        <div class="toolbar-group">
           <div class="segmented" role="group" aria-label="Transport backend">
-            <button class="seg active" data-pg-mode="sim">Simulator (tools.sim)</button>
-            <button class="seg" data-pg-mode="udp">Real loopback UDP</button>
+            <button type="button" class="seg active" data-pg-mode="sim">Simulator</button>
+            <button type="button" class="seg" data-pg-mode="udp">Real Loopback UDP</button>
           </div>
-          <button class="btn btn-primary" id="pg-start-btn">
-            <span id="pg-start-label">Start session</span>
-            <kbd>R</kbd>
+          <button type="button" class="btn btn-primary" id="pg-start-btn" title="Shortcut: R">
+            <span id="pg-start-label">Start Session</span>
           </button>
-          <button class="btn btn-danger" id="pg-drop-btn">
-            <span>Drop next packet</span>
-            <kbd>D</kbd>
+          <button type="button" class="btn btn-danger" id="pg-drop-btn" title="Shortcut: D">
+            Drop Next Packet
           </button>
         </div>
 
-        <div class="control-group mono pg-meta">
-          <span>CID <strong id="pg-cid">—</strong></span>
-          <span>cwnd <strong id="pg-cwnd">0 B</strong></span>
-          <span>RTT <strong id="pg-rtt">0 ms</strong></span>
+        <div class="toolbar-group mono pg-meta">
+          <span><span translate="no">CID</span> <strong id="pg-cid">—</strong></span>
+          <span><span translate="no">cwnd</span> <strong id="pg-cwnd">0&nbsp;B</strong></span>
+          <span>RTT <strong id="pg-rtt">0&nbsp;ms</strong></span>
         </div>
       </div>
 
       <div class="split-panels">
         <div class="stack">
-          <div class="panel">
-            <div class="panel-head">
-              <h2>Send stream data</h2>
-              <span class="badge badge-quic" id="pg-mode-badge">Idle</span>
+          <div class="surface">
+            <div class="section-head">
+              <h2>Send Stream Data</h2>
+              <span class="meta-tag" id="pg-mode-badge">Idle</span>
             </div>
             <div class="composer">
               <div class="composer-row">
                 <label class="field">
                   <span>Stream</span>
-                  <select id="pg-stream-select">
+                  <select id="pg-stream-select" name="pg_stream">
                     <option value="0">Stream 0</option>
                     <option value="4">Stream 4</option>
                     <option value="8">Stream 8</option>
@@ -352,70 +357,77 @@
                   </select>
                 </label>
                 <label class="field field-grow">
-                  <span>Message text</span>
-                  <input type="text" id="pg-text-input" placeholder="Hello over QUIC-lite stream 0" />
+                  <span>Message</span>
+                  <input
+                    type="text"
+                    id="pg-text-input"
+                    name="pg_text"
+                    placeholder="Hello over QUIC-lite stream 0…"
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
                 </label>
-                <button class="btn btn-primary" id="pg-send-btn">Send text</button>
+                <button type="button" class="btn btn-primary" id="pg-send-btn">Send</button>
               </div>
               <div class="composer-row">
                 <span class="muted">Quick payloads:</span>
-                <button class="btn btn-subtle btn-sm" data-pg-kb="2">Send 2 KB</button>
-                <button class="btn btn-subtle btn-sm" data-pg-kb="8">Send 8 KB</button>
-                <button class="btn btn-subtle btn-sm" data-pg-kb="24">Send 24 KB</button>
-                <button class="btn btn-subtle btn-sm" id="pg-send-multi-btn">Burst 4 streams</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-pg-kb="2">2&nbsp;KB</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-pg-kb="8">8&nbsp;KB</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-pg-kb="24">24&nbsp;KB</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="pg-send-multi-btn">Burst 4 Streams</button>
               </div>
             </div>
           </div>
 
-          <div class="panel">
-            <div class="panel-head">
-              <h2>Live link impairments</h2>
-              <span class="muted">Updates link in real time</span>
+          <div class="surface">
+            <div class="section-head">
+              <h2>Link Impairments</h2>
+              <span class="meta-tag">Applied live</span>
             </div>
             <div class="slider-grid">
               <label class="slider-row">
                 <span>RTT</span>
-                <input type="range" id="pg-rtt-slider" min="0" max="250" step="10" value="60" />
-                <span class="mono" id="pg-rtt-val">60 ms</span>
+                <input type="range" id="pg-rtt-slider" name="pg_rtt" min="0" max="250" step="10" value="60" />
+                <span class="mono" id="pg-rtt-val">60&nbsp;ms</span>
               </label>
               <label class="slider-row">
                 <span>Loss</span>
-                <input type="range" id="pg-loss-slider" min="0" max="20" step="1" value="0" />
-                <span class="mono" id="pg-loss-val">0 %</span>
+                <input type="range" id="pg-loss-slider" name="pg_loss" min="0" max="20" step="1" value="0" />
+                <span class="mono" id="pg-loss-val">0&nbsp;%</span>
               </label>
               <label class="slider-row">
                 <span>Jitter</span>
-                <input type="range" id="pg-jitter-slider" min="0" max="60" step="5" value="0" />
-                <span class="mono" id="pg-jitter-val">0 ms</span>
+                <input type="range" id="pg-jitter-slider" name="pg_jitter" min="0" max="60" step="5" value="0" />
+                <span class="mono" id="pg-jitter-val">0&nbsp;ms</span>
               </label>
               <label class="slider-row">
                 <span>Reorder</span>
-                <input type="range" id="pg-reorder-slider" min="0" max="25" step="5" value="0" />
-                <span class="mono" id="pg-reorder-val">0 %</span>
+                <input type="range" id="pg-reorder-slider" name="pg_reorder" min="0" max="25" step="5" value="0" />
+                <span class="mono" id="pg-reorder-val">0&nbsp;%</span>
               </label>
               <label class="slider-row">
-                <span>Link rate</span>
-                <input type="range" id="pg-rate-slider" min="1" max="50" step="1" value="20" />
-                <span class="mono" id="pg-rate-val">20 Mbit/s</span>
+                <span>Rate</span>
+                <input type="range" id="pg-rate-slider" name="pg_rate" min="1" max="50" step="1" value="20" />
+                <span class="mono" id="pg-rate-val">20&nbsp;Mbit/s</span>
               </label>
             </div>
           </div>
 
-          <div class="panel">
-            <div class="panel-head">
-              <h2>Delivered application messages</h2>
+          <div class="surface">
+            <div class="section-head">
+              <h2>Delivered Application Messages</h2>
             </div>
-            <div class="msg-list mono" id="pg-messages"></div>
+            <div class="msg-list mono" id="pg-messages" aria-live="polite"></div>
           </div>
         </div>
 
-        <div class="panel inspector-panel">
-          <div class="panel-head">
+        <div class="surface inspector-panel">
+          <div class="section-head">
             <div class="segmented" role="group" aria-label="Inspector view">
-              <button class="seg active" data-pg-inspector="packets">Wire packets</button>
-              <button class="seg" data-pg-inspector="qlog">qlog events</button>
+              <button type="button" class="seg active" data-pg-inspector="packets">Wire Packets</button>
+              <button type="button" class="seg" data-pg-inspector="qlog" translate="no">qlog</button>
             </div>
-            <span class="muted mono" id="pg-pkt-count">0 packets</span>
+            <span class="meta-tag mono" id="pg-pkt-count">0 packets</span>
           </div>
 
           <div id="pg-packets-view" class="inspector-body">
@@ -434,7 +446,7 @@
               <tbody id="pg-packets-body"></tbody>
             </table>
             <div class="hex-box mono" id="pg-hex-detail">
-              Click any packet row to inspect its wire header bytes.
+              Select a packet row to inspect wire header bytes.
             </div>
           </div>
 
@@ -448,66 +460,76 @@
     <!-- ================================================================ -->
     <!-- TAB 5: BENCHMARKS H1–H5                                          -->
     <!-- ================================================================ -->
-    <section class="view" id="view-benchmarks" role="tabpanel">
-      <div class="control-bar">
-        <div class="control-group">
+    <section class="view" id="view-benchmarks" role="tabpanel" aria-label="Benchmarks H1 to H5">
+      <div class="toolbar">
+        <div class="toolbar-group">
           <label class="field">
             <span>Scenario</span>
-            <select id="bench-scenario-select">
+            <select id="bench-scenario-select" name="bench_scenario">
               <option value="h1">H1 · Single-drop HoL</option>
-              <option value="h2">H2 · Latency matrix vs single TCP</option>
-              <option value="h3">H3 · Latency matrix vs parallel TCP</option>
+              <option value="h2">H2 · Latency vs single TCP</option>
+              <option value="h3">H3 · Latency vs parallel TCP</option>
               <option value="h4">H4 · Time to first byte</option>
-              <option value="h5">H5 · Bulk goodput (50 MB)</option>
+              <option value="h5">H5 · Bulk goodput (50&nbsp;MB)</option>
               <option value="all">All (H1–H5)</option>
             </select>
           </label>
           <label class="field">
             <span>Mode</span>
-            <select id="bench-mode-select">
-              <option value="sim" selected>Simulator (--sim, no root)</option>
-              <option value="real">Real netem (requires root)</option>
+            <select id="bench-mode-select" name="bench_mode">
+              <option value="sim" selected>Simulator (--sim)</option>
+              <option value="real">Real netem (root)</option>
             </select>
           </label>
           <label class="field">
             <span>Runs</span>
-            <input type="number" id="bench-runs-input" value="2" min="1" max="30" class="input-short" title="Override runs per cell (blank for scenario default)" />
+            <input
+              type="number"
+              id="bench-runs-input"
+              name="bench_runs"
+              value="2"
+              min="1"
+              max="30"
+              inputmode="numeric"
+              class="input-short"
+              title="Override runs per cell"
+            />
           </label>
-          <button class="btn btn-primary" id="bench-run-btn">Run benchmark</button>
-          <button class="btn btn-subtle" id="bench-plot-btn">Regenerate plots</button>
-          <button class="btn btn-danger hidden" id="bench-stop-btn">Stop job</button>
+          <button type="button" class="btn btn-primary" id="bench-run-btn">Run Benchmark</button>
+          <button type="button" class="btn btn-ghost" id="bench-plot-btn">Regenerate Plots</button>
+          <button type="button" class="btn btn-danger hidden" id="bench-stop-btn">Stop Job</button>
         </div>
 
-        <span class="badge badge-neutral" id="bench-job-badge">Idle</span>
+        <span class="meta-tag" id="bench-job-badge" aria-live="polite">Idle</span>
       </div>
 
-      <div class="panel">
-        <div class="panel-head">
-          <h2>Job console</h2>
-          <span class="muted mono" id="bench-job-cmd">No job launched yet</span>
+      <div class="surface">
+        <div class="section-head">
+          <h2>Job Console</h2>
+          <span class="meta-tag mono" id="bench-job-cmd">No job launched yet</span>
         </div>
-        <pre class="console mono" id="bench-logs">Select a scenario and click "Run benchmark" to execute bench/run.py and bench/plot.py.</pre>
+        <pre class="console mono" id="bench-logs">Select a scenario and choose “Run Benchmark” to execute bench/run.py and bench/plot.py.</pre>
       </div>
 
-      <div class="panel">
-        <div class="panel-head">
-          <h2>Generated plots &amp; artifacts</h2>
-          <button class="btn btn-subtle btn-sm" id="bench-refresh-btn">Refresh</button>
+      <div class="surface">
+        <div class="section-head">
+          <h2>Generated Plots</h2>
+          <button type="button" class="btn btn-ghost btn-sm" id="bench-refresh-btn">Refresh</button>
         </div>
         <div class="plot-grid" id="bench-plots"></div>
       </div>
 
       <div class="split-panels">
-        <div class="panel">
-          <div class="panel-head">
-            <h2>Scenario catalog (H1–H5)</h2>
+        <div class="surface">
+          <div class="section-head">
+            <h2>Scenario Catalog (H1–H5)</h2>
           </div>
           <div class="scenario-list" id="bench-scenarios"></div>
         </div>
 
-        <div class="panel">
-          <div class="panel-head">
-            <h2>Measured summaries (meta.json / summary.json)</h2>
+        <div class="surface">
+          <div class="section-head">
+            <h2>Measured Summaries</h2>
           </div>
           <div class="summary-list mono" id="bench-summaries"></div>
         </div>
@@ -515,13 +537,21 @@
     </section>
   </main>
 
-  <div class="lightbox hidden" id="lightbox" role="dialog" aria-modal="true">
+  <footer class="shortcut-bar" aria-label="Keyboard shortcuts">
+    <span>Shortcuts: <span class="mono">1–5</span> switch tabs</span>
+    <span><span class="mono">D</span> drop packet</span>
+    <span><span class="mono">Space</span> pause / resume</span>
+    <span><span class="mono">R</span> reset / run</span>
+    <span><span class="mono">T</span> light / dark</span>
+  </footer>
+
+  <div class="lightbox hidden" id="lightbox" role="dialog" aria-modal="true" aria-labelledby="lightbox-title">
     <div class="lightbox-card">
       <div class="lightbox-head">
         <span class="mono" id="lightbox-title"></span>
-        <button class="btn btn-subtle btn-sm" id="lightbox-close">Close (Esc)</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="lightbox-close">Close</button>
       </div>
-      <img id="lightbox-img" alt="Benchmark plot" />
+      <img id="lightbox-img" alt="Benchmark plot" width="1080" height="720" />
     </div>
   </div>
 

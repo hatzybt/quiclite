@@ -66,6 +66,15 @@ def _percentile(values: list[float], pct: float) -> float:
     return ordered[lo] * (1.0 - frac) + ordered[hi] * frac
 
 
+async def _close_writer(writer: asyncio.StreamWriter, timeout: float = 0.5) -> None:
+    """Close a StreamWriter without hanging on Python 3.10 TLS shutdown (GH-83939)."""
+    try:
+        writer.close()
+        await asyncio.wait_for(writer.wait_closed(), timeout=timeout)
+    except (asyncio.TimeoutError, ConnectionError, OSError):
+        writer.transport.abort()
+
+
 def _flag_label(flags: int) -> str:
     if flags == FLAG_HANDSHAKE:
         return "HANDSHAKE"
@@ -123,18 +132,22 @@ class _TcpStallProxy:
         t2 = asyncio.create_task(self._pipe(up_reader, client_writer, respect_stall=False))
         self._tasks.update((t1, t2))
         try:
-            await asyncio.gather(t1, t2)
+            _done, pending = await asyncio.wait(
+                {t1, t2}, return_when=asyncio.FIRST_COMPLETED
+            )
+            for task in pending:
+                task.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
         except asyncio.CancelledError:
-            pass
+            t1.cancel()
+            t2.cancel()
+            await asyncio.gather(t1, t2, return_exceptions=True)
         finally:
             self._tasks.discard(t1)
             self._tasks.discard(t2)
             for writer in (client_writer, up_writer):
-                try:
-                    writer.close()
-                    await writer.wait_closed()
-                except OSError:
-                    pass
+                await _close_writer(writer)
 
     async def _pipe(
         self,
@@ -187,10 +200,13 @@ class _TcpStallProxy:
         if self._tasks:
             await asyncio.gather(*self._tasks, return_exceptions=True)
         self._tasks.clear()
-        if self._server is not None:
-            self._server.close()
-            await self._server.wait_closed()
-            self._server = None
+        server, self._server = self._server, None
+        if server is not None:
+            server.close()
+            try:
+                await asyncio.wait_for(server.wait_closed(), timeout=1.0)
+            except asyncio.TimeoutError:
+                pass
 
 
 HOL_PRESETS: dict[str, dict[str, Any]] = {
@@ -355,24 +371,24 @@ class HolDemoEngine:
         ]
 
     async def _close_tcp(self) -> None:
-        for task in self._tcp_tasks:
+        tasks, self._tcp_tasks = self._tcp_tasks, []
+        for task in tasks:
             task.cancel()
-        if self._tcp_tasks:
-            await asyncio.gather(*self._tcp_tasks, return_exceptions=True)
-        self._tcp_tasks = []
-        if self._tcp_writer is not None:
-            try:
-                self._tcp_writer.close()
-                await self._tcp_writer.wait_closed()
-            except OSError:
-                pass
-            self._tcp_writer = None
-        if self._tcp_proxy is not None:
-            await self._tcp_proxy.close()
-            self._tcp_proxy = None
-        if self._tcp_server is not None:
-            await self._tcp_server.close()
-            self._tcp_server = None
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        # Clear references up front so a re-entrant stop() cannot wait on the same
+        # TLS writer twice. Close the stall proxy before waiting on the client TLS
+        # writer: otherwise an active proxy stall blocks Python 3.10 SSL shutdown
+        # inside writer.wait_closed() forever (no ssl_shutdown_timeout before 3.11).
+        writer, self._tcp_writer = self._tcp_writer, None
+        proxy, self._tcp_proxy = self._tcp_proxy, None
+        server, self._tcp_server = self._tcp_server, None
+        if proxy is not None:
+            await proxy.close()
+        if writer is not None:
+            await _close_writer(writer)
+        if server is not None:
+            await server.close()
         self._tcp_status = "stopped"
 
     async def _tcp_read_loop(self, reader: asyncio.StreamReader) -> None:

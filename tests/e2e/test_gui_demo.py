@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from tools.gui.engines import DEFAULT_RESULTS_DIR, HolConfig
+from tools.gui.engines import DEFAULT_RESULTS_DIR, HolConfig, HolDemoEngine
 from tools.gui.server import GuiApp
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -182,6 +182,27 @@ def test_gui_static_sse_and_all_five_engines() -> None:
                 assert png_bytes.startswith(b"\x89PNG")
         finally:
             await app.close()
+
+    asyncio.run(_run())
+
+
+def test_hol_stop_does_not_hang_during_active_tcp_stall() -> None:
+    """Stopping HolDemoEngine while the TCP stall proxy is holding bytes finishes promptly.
+
+    Guards against the Python 3.10 SSLProtocol ``writer.wait_closed()`` deadlock when a
+    proxied TLS peer is stalled during teardown.
+    """
+
+    async def _run() -> None:
+        engine = HolDemoEngine(HolConfig(streams=4, duration=15.0, interval_ms=50.0, rtt_ms=40.0))
+        await engine.start()
+        try:
+            await asyncio.sleep(0.15)
+            assert engine._tcp_proxy is not None
+            engine._tcp_proxy.trigger_stall(5.0)
+            await asyncio.wait_for(engine.stop(), timeout=2.0)
+        finally:
+            await engine.stop()
 
     asyncio.run(_run())
 

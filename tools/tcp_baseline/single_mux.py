@@ -63,14 +63,17 @@ class TcpServer:
         finally:
             writer.close()
             try:
-                await writer.wait_closed()
-            except ConnectionError:
-                pass
+                await asyncio.wait_for(writer.wait_closed(), timeout=1.0)
+            except (asyncio.TimeoutError, ConnectionError, OSError):
+                writer.transport.abort()
 
     async def close(self) -> None:
         assert self._server is not None
         self._server.close()
-        await self._server.wait_closed()
+        try:
+            await asyncio.wait_for(self._server.wait_closed(), timeout=1.0)
+        except asyncio.TimeoutError:
+            pass
 
 
 async def run_server(port: int, *, host: str | None = None) -> TcpServer:
@@ -167,9 +170,9 @@ async def _run_client_on_connection(
         reader_task.cancel()
         writer.close()
         try:
-            await writer.wait_closed()
-        except ConnectionError:
-            pass
+            await asyncio.wait_for(writer.wait_closed(), timeout=1.0)
+        except (asyncio.TimeoutError, ConnectionError, OSError):
+            writer.transport.abort()
 
 
 async def run_client(

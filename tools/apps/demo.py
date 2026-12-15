@@ -308,11 +308,12 @@ class TcpPanel:
                 pass
         try:
             self._writer.close()
-            await self._writer.wait_closed()
-        except (AttributeError, ConnectionError, OSError):
-            # wait_closed() can raise ssl.SSLError (an OSError) when the peer has
-            # already sent close_notify; a demo shutting down must not crash on that.
-            pass
+            await asyncio.wait_for(self._writer.wait_closed(), timeout=1.0)
+        except (AttributeError, asyncio.TimeoutError, ConnectionError, OSError):
+            # wait_closed() can raise ssl.SSLError or hang on Python 3.10 SSL shutdown
+            # (no ssl_shutdown_timeout before 3.11); abort so shutdown never stalls.
+            if hasattr(self, "_writer"):
+                self._writer.transport.abort()
         if self._server is not None:
             await self._server.close()
 

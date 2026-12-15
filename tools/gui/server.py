@@ -59,6 +59,7 @@ class GuiApp:
         self.benchmarks = BenchmarkManager()
         self._server: asyncio.AbstractServer | None = None
         self._sse_clients: set[asyncio.StreamWriter] = set()
+        self._sse_tasks: set[asyncio.Task[Any]] = set()
         self._broadcast_task: asyncio.Task[Any] | None = None
         self.host = "127.0.0.1"
         self.port = 0
@@ -95,14 +96,22 @@ class GuiApp:
             except OSError:
                 pass
         self._sse_clients.clear()
+        for task in list(self._sse_tasks):
+            task.cancel()
+        if self._sse_tasks:
+            await asyncio.gather(*self._sse_tasks, return_exceptions=True)
+        self._sse_tasks.clear()
         await self.hol.stop()
         await self.congestion.stop()
         await self.playground.stop()
         await self.benchmarks.stop()
-        if self._server is not None:
-            self._server.close()
-            await self._server.wait_closed()
-            self._server = None
+        server, self._server = self._server, None
+        if server is not None:
+            server.close()
+            try:
+                await asyncio.wait_for(server.wait_closed(), timeout=1.0)
+            except asyncio.TimeoutError:
+                pass
 
     async def _sse_broadcast_loop(self) -> None:
         tick = 0
@@ -205,9 +214,9 @@ class GuiApp:
             if not keep_open:
                 try:
                     writer.close()
-                    await writer.wait_closed()
-                except OSError:
-                    pass
+                    await asyncio.wait_for(writer.wait_closed(), timeout=1.0)
+                except (asyncio.TimeoutError, ConnectionError, OSError):
+                    writer.transport.abort()
 
     async def _serve_sse(self, writer: asyncio.StreamWriter) -> None:
         header = (
@@ -222,6 +231,9 @@ class GuiApp:
         writer.write(initial.encode("utf-8"))
         await writer.drain()
         self._sse_clients.add(writer)
+        current = asyncio.current_task()
+        if current is not None:
+            self._sse_tasks.add(current)
         try:
             while not writer.is_closing() and writer in self._sse_clients:
                 await asyncio.sleep(5.0)
@@ -232,6 +244,8 @@ class GuiApp:
         except (ConnectionError, OSError, asyncio.CancelledError, asyncio.TimeoutError):
             pass
         finally:
+            if current is not None:
+                self._sse_tasks.discard(current)
             self._sse_clients.discard(writer)
             try:
                 writer.close()

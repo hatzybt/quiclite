@@ -8,6 +8,7 @@ message.
 from __future__ import annotations
 
 import asyncio
+import socket
 import ssl
 import struct
 import time
@@ -17,6 +18,16 @@ from tools.tcp_baseline.certs import make_cert
 HOST = "127.0.0.1"
 MESSAGE_HEADER = struct.Struct("!II")
 ARRIVAL = struct.Struct("!d")
+
+
+def _set_tcp_congestion(writer: asyncio.StreamWriter, algorithm: str | None) -> None:
+    """Apply Linux TCP_CONGESTION socket option when requested and supported."""
+    if not algorithm:
+        return
+    sock = writer.get_extra_info("socket")
+    tcp_congestion = getattr(socket, "TCP_CONGESTION", None)
+    if sock is not None and tcp_congestion is not None:
+        sock.setsockopt(socket.IPPROTO_TCP, tcp_congestion, algorithm.encode("ascii"))
 
 
 def client_ssl_context() -> ssl.SSLContext:
@@ -62,16 +73,17 @@ class TcpServer:
         await self._server.wait_closed()
 
 
-async def run_server(port: int) -> TcpServer:
-    """Start a TLS echo server on 127.0.0.1 and return it (port 0 picks a free port)."""
+async def run_server(port: int, *, host: str | None = None) -> TcpServer:
+    """Start a TLS echo server on ``host`` (default HOST) and return it (port 0 picks free)."""
     cert_path, key_path = make_cert()
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(cert_path, key_path)
 
     server = TcpServer()
-    server._server = await asyncio.start_server(server._handle, HOST, port, ssl=context)
-    socket = server._server.sockets[0]
-    server.port = int(socket.getsockname()[1])
+    bind_host = HOST if host is None else host
+    server._server = await asyncio.start_server(server._handle, bind_host, port, ssl=context)
+    sock = server._server.sockets[0]
+    server.port = int(sock.getsockname()[1])
     return server
 
 
@@ -91,16 +103,24 @@ async def _send_schedule(
     message_size: int,
     interval: float,
     duration: float,
+    *,
+    messages_per_stream: int | None = None,
 ) -> None:
     """Send one message per stream on every interval tick for ``duration``."""
-    steps = max(1, int(duration / interval))
+    if messages_per_stream is not None:
+        steps = max(1, messages_per_stream)
+    elif interval > 0:
+        steps = max(1, int(duration / interval))
+    else:
+        steps = 1
     payload = b"x" * message_size
     start = time.perf_counter()
     for tick in range(steps):
-        target = start + tick * interval
-        delay = target - time.perf_counter()
-        if delay > 0:
-            await asyncio.sleep(delay)
+        if interval > 0:
+            target = start + tick * interval
+            delay = target - time.perf_counter()
+            if delay > 0:
+                await asyncio.sleep(delay)
         for stream_id in stream_ids:
             t_write = time.perf_counter()
             writer.write(MESSAGE_HEADER.pack(stream_id, message_size) + payload)
@@ -114,16 +134,28 @@ async def _run_client_on_connection(
     message_size: int,
     interval: float,
     duration: float,
+    *,
+    host: str | None = None,
+    messages_per_stream: int | None = None,
+    tcp_congestion: str | None = None,
 ) -> list[tuple[int, float, float]]:
+    connect_host = HOST if host is None else host
     reader, writer = await asyncio.open_connection(
-        HOST, port, ssl=client_ssl_context()
+        connect_host, port, ssl=client_ssl_context()
     )
+    _set_tcp_congestion(writer, tcp_congestion)
     sent: list[tuple[int, float]] = []
     arrivals: list[float] = []
     reader_task = asyncio.create_task(_read_arrivals(reader, arrivals))
     try:
         await _send_schedule(
-            writer, sent, stream_ids, message_size, interval, duration
+            writer,
+            sent,
+            stream_ids,
+            message_size,
+            interval,
+            duration,
+            messages_per_stream=messages_per_stream,
         )
         while len(arrivals) < len(sent):
             await asyncio.sleep(0.001)
@@ -146,8 +178,19 @@ async def run_client(
     message_size: int,
     interval: float,
     duration: float,
+    *,
+    host: str | None = None,
+    messages_per_stream: int | None = None,
+    tcp_congestion: str | None = None,
 ) -> list[tuple[int, float, float]]:
     """Write messages over ONE TLS connection and return (stream, write, deliver)."""
     return await _run_client_on_connection(
-        port, list(range(streams)), message_size, interval, duration
+        port,
+        list(range(streams)),
+        message_size,
+        interval,
+        duration,
+        host=host,
+        messages_per_stream=messages_per_stream,
+        tcp_congestion=tcp_congestion,
     )

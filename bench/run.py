@@ -74,25 +74,35 @@ def load_scenario(name: str) -> dict[str, Any]:
 
 
 def cells_of(scenario: dict[str, Any]) -> list[dict[str, Any]]:
-    """The product transports x loss x rtt x streams, in the order the file lists them."""
+    """The product transports x loss x rtt x streams (and tcp_congestion for H5)."""
     out: list[dict[str, Any]] = []
+    tcp_ccs: list[str | None] = scenario.get("tcp_congestion") or [None]
     for transport in scenario["transports"]:
-        for loss in scenario["loss_percent"]:
-            for rtt in scenario["rtt_ms"]:
-                for streams in scenario["streams"]:
-                    out.append(
-                        {"transport": transport, "loss_percent": loss, "rtt_ms": rtt,
-                         "streams": streams}
-                    )
+        ccs: list[str | None] = tcp_ccs if transport.startswith("tcp") else [None]
+        for cc in ccs:
+            for loss in scenario["loss_percent"]:
+                for rtt in scenario["rtt_ms"]:
+                    for streams in scenario["streams"]:
+                        cell: dict[str, Any] = {
+                            "transport": transport,
+                            "loss_percent": loss,
+                            "rtt_ms": rtt,
+                            "streams": streams,
+                        }
+                        if cc is not None:
+                            cell["tcp_congestion"] = cc
+                        out.append(cell)
     return out
 
 
 def cell_id(scenario_id: str, cell: dict[str, Any]) -> str:
     """A file-name-safe id such as ``H1-quiclite-l0-rtt50-s8``."""
-    return (
+    base = (
         f"{scenario_id}-{cell['transport']}-l{cell['loss_percent']}"
         f"-rtt{cell['rtt_ms']}-s{cell['streams']}"
     )
+    cc = cell.get("tcp_congestion")
+    return f"{base}-cc{cc}" if cc else base
 
 
 def stream_ids(count: int) -> list[int]:
@@ -275,15 +285,33 @@ def _wait_for(path: Path, timeout: float = 30.0) -> None:
     raise TimeoutError(f"timed out waiting for {path}")
 
 
-async def _child_client(cell_file: Path) -> None:
-    """Client side of one real run: write the messages, remember when."""
+class _DropTransport:
+    """Outbound UDP transport wrapper that applies ``DropHook.filter`` on real runs."""
+
+    def __init__(self, transport: Any, hook: DropHook, started_at: float) -> None:
+        self._transport = transport
+        self._hook = hook
+        self._started_at = started_at
+
+    def sendto(self, data: bytes, addr: tuple[str, int]) -> None:
+        import time
+
+        if self._hook.filter(data, time.perf_counter() - self._started_at) is None:
+            return
+        self._transport.sendto(data, addr)
+
+    def close(self) -> None:
+        self._transport.close()
+
+
+async def _child_client_quiclite(plan: dict[str, Any], port: int) -> None:
+    """QUIC-lite client side of one real run: write messages, apply DropHook, record times."""
     import asyncio
     import time
 
     from quiclite.io.api import connect
     from tools.qlog_sink import QlogFile
 
-    plan = json.loads(cell_file.read_text(encoding="utf-8"))
     scenario, cell = plan["scenario"], plan["cell"]
     out = Path(plan["out"])
     ids = stream_ids(cell["streams"])
@@ -291,14 +319,17 @@ async def _child_client(cell_file: Path) -> None:
     interval = scenario["interval_ms"] / 1000
     total = scenario["messages_per_stream"]
 
-    client = await connect((SERVER_IP, PORT))
+    client = await connect((SERVER_IP, port))
     hook = (
         DropHook(scenario["drop_at_s"], scenario["drop_stream"])
         if "drop_at_s" in scenario
         else None
     )
     sink = QlogFile(out / f"{plan['cell_id']}-run{plan['run']:02d}.qlog")
-    client.driver.conn.qlog = hook.sink(sink) if hook is not None else sink
+    t0 = time.perf_counter()
+    client.driver.conn.qlog = hook.sink(sink) if hook is not None else sink  # type: ignore[attr-defined]
+    if hook is not None:
+        client.driver.transport = _DropTransport(client.driver.transport, hook, t0)
     writes: list[list[float]] = []
     try:
         sent = {sid: 0 for sid in ids}
@@ -307,7 +338,8 @@ async def _child_client(cell_file: Path) -> None:
             sent[sid] += 1
             writes.append([sid, sent[sid] - 1, time.perf_counter()])
             client.send(sid, message, fin=sent[sid] == total)
-            await asyncio.sleep(interval)
+            if interval > 0:
+                await asyncio.sleep(interval)
         while True:
             event = await asyncio.wait_for(client.recv_event(), TRANSFER_TIMEOUT)
             if isinstance(event, StreamData) and event.data == b"done":
@@ -321,27 +353,87 @@ async def _child_client(cell_file: Path) -> None:
         sink.close()
 
 
-async def _child_server(cell_file: Path) -> None:
-    """Server side of one real run: record when each message arrived in order."""
+async def _child_client_tcp(plan: dict[str, Any], port: int) -> None:
+    """TCP-over-TLS client side (``tcp_single`` or ``tcp_parallel``) of one real run."""
+    from tools.tcp_baseline import parallel, single_mux
+
+    scenario, cell = plan["scenario"], plan["cell"]
+    out = Path(plan["out"])
+    interval = scenario["interval_ms"] / 1000
+    total = scenario["messages_per_stream"]
+    duration = max(interval, total * interval)
+    runner = parallel if cell["transport"] == "tcp_parallel" else single_mux
+    records = await runner.run_client(
+        port,
+        streams=cell["streams"],
+        message_size=scenario["message_bytes"],
+        interval=interval,
+        duration=duration,
+        host=SERVER_IP,
+        messages_per_stream=total,
+        tcp_congestion=cell.get("tcp_congestion"),
+    )
+    counts: dict[int, int] = {}
+    latencies: list[dict[str, Any]] = []
+    for stream_id, t_write, t_deliver in records:
+        idx = counts.get(stream_id, 0)
+        counts[stream_id] = idx + 1
+        latencies.append(
+            {
+                "stream": stream_id,
+                "index": idx,
+                "latency_ms": max(0.0, (t_deliver - t_write) * 1000),
+            }
+        )
+    _write_json(
+        out / f"{plan['cell_id']}-run{plan['run']:02d}-client.json",
+        {"latencies": latencies, "expected": total * cell["streams"], "drop": None},
+    )
+
+
+async def _child_client(cell_file: Path) -> None:
+    """Client side of one real run: dispatch by ``cell['transport']``."""
+    plan = json.loads(cell_file.read_text(encoding="utf-8"))
+    out = Path(plan["out"])
+    ready = json.loads(
+        (out / f"{plan['cell_id']}-run{plan['run']:02d}-server-ready.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    port = int(ready.get("port", PORT))
+    transport = plan["cell"]["transport"]
+    if transport == "quiclite":
+        await _child_client_quiclite(plan, port)
+    elif transport in ("tcp_single", "tcp_parallel"):
+        await _child_client_tcp(plan, port)
+    else:
+        raise ValueError(f"unsupported transport: {transport}")
+
+
+async def _child_server_quiclite(plan: dict[str, Any]) -> None:
+    """QUIC-lite server side of one real run: record when each message arrived in order."""
     import asyncio
     import time
 
     from quiclite.io.api import serve
     from tools.qlog_sink import QlogFile
 
-    plan = json.loads(cell_file.read_text(encoding="utf-8"))
     scenario = plan["scenario"]
     out = Path(plan["out"])
     message_bytes = scenario["message_bytes"]
     total = scenario["messages_per_stream"]
     expected = total * len(stream_ids(plan["cell"]["streams"]))
 
-    server = await serve((SERVER_IP, PORT))
-    _write_json(out / f"{plan['cell_id']}-run{plan['run']:02d}-server-ready.json", {"ok": 1})
+    bind_port = 0 if LOOPBACK else PORT
+    server = await serve((SERVER_IP, bind_port))
+    _write_json(
+        out / f"{plan['cell_id']}-run{plan['run']:02d}-server-ready.json",
+        {"ok": 1, "port": server.addr[1]},
+    )
     arrived: list[list[float]] = []
     sink = QlogFile(out / f"{plan['cell_id']}-run{plan['run']:02d}-server.qlog")
     connection = await server.accept()
-    connection.driver.conn.qlog = sink
+    connection.driver.conn.qlog = sink  # type: ignore[attr-defined]
     delivered: dict[int, int] = {}
     try:
         done = 0
@@ -366,6 +458,47 @@ async def _child_server(cell_file: Path) -> None:
         await server.close()
 
 
+async def _child_server_tcp(plan: dict[str, Any]) -> None:
+    """TCP-over-TLS server side (``tcp_single`` or ``tcp_parallel``) of one real run."""
+    import asyncio
+    import time
+
+    from tools.tcp_baseline import single_mux
+
+    scenario = plan["scenario"]
+    out = Path(plan["out"])
+    expected = scenario["messages_per_stream"] * plan["cell"]["streams"]
+    bind_port = 0 if LOOPBACK else PORT
+    server = await single_mux.run_server(bind_port, host=SERVER_IP)
+    _write_json(
+        out / f"{plan['cell_id']}-run{plan['run']:02d}-server-ready.json",
+        {"ok": 1, "port": server.port},
+    )
+    deadline = time.monotonic() + TRANSFER_TIMEOUT
+    try:
+        while len(server.log) < expected and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.05)  # let final echoed timestamps flush to client
+        _write_json(
+            out / f"{plan['cell_id']}-run{plan['run']:02d}-server.json",
+            {"messages": len(server.log)},
+        )
+    finally:
+        await server.close()
+
+
+async def _child_server(cell_file: Path) -> None:
+    """Server side of one real run: dispatch by ``cell['transport']``."""
+    plan = json.loads(cell_file.read_text(encoding="utf-8"))
+    transport = plan["cell"]["transport"]
+    if transport == "quiclite":
+        await _child_server_quiclite(plan)
+    elif transport in ("tcp_single", "tcp_parallel"):
+        await _child_server_tcp(plan)
+    else:
+        raise ValueError(f"unsupported transport: {transport}")
+
+
 def _child_command(role: str, namespace: str, core: str, cell_file: Path) -> list[str]:
     """How to start one side of a real run: inside its namespace and pinned to one core.
 
@@ -387,6 +520,15 @@ def _child_command(role: str, namespace: str, core: str, cell_file: Path) -> lis
     return ["ip", "netns", "exec", namespace, "taskset", "-c", core, *base]
 
 
+def _iptables_drop_rule(port: int) -> list[str]:
+    """iptables rule for H1 tcp_single single-drop injection inside netns ``qa``."""
+    return [
+        "-p", "tcp", "--dport", str(port),
+        "-m", "statistic", "--mode", "nth", "--every", "50", "--packet", "0",
+        "-j", "DROP",
+    ]
+
+
 def _real_run(
     scenario: dict[str, Any], cell: dict[str, Any], seed: int, out: Path, cell_name: str, run: int
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -403,6 +545,11 @@ def _real_run(
     for suffix in ("-client.json", "-server.json", "-server-ready.json"):
         (out / f"{cell_name}-run{run:02d}{suffix}").unlink(missing_ok=True)
 
+    use_iptables = (
+        not LOOPBACK and cell["transport"] == "tcp_single" and "drop_at_s" in scenario
+    )
+    ipt_rule = _iptables_drop_rule(PORT)
+    ipt_applied = False
     server_cmd = _child_command("server", "qb", SERVER_CORE, cell_file)
     client_cmd = _child_command("client", "qa", CLIENT_CORE, cell_file)
     server = subprocess.Popen(
@@ -411,6 +558,10 @@ def _real_run(
     )
     try:
         _wait_for(out / f"{cell_name}-run{run:02d}-server-ready.json", 60.0)
+        if use_iptables:
+            res = _run(["ip", "netns", "exec", "qa", "iptables", "-A", "OUTPUT", *ipt_rule],
+                       check=False)
+            ipt_applied = res.returncode == 0
         client = subprocess.Popen(
             client_cmd, cwd=REPO_ROOT, text=True, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -419,25 +570,38 @@ def _real_run(
         if client.returncode != 0:
             raise RuntimeError(f"client failed:\n{client_out}")
     finally:
+        if ipt_applied:
+            _run(["ip", "netns", "exec", "qa", "iptables", "-D", "OUTPUT", *ipt_rule], check=False)
         server_out = server.communicate(timeout=TRANSFER_TIMEOUT + 60)[0]
         if server.returncode != 0:
             raise RuntimeError(f"server failed:\n{server_out}")
 
-    writes = json.loads((out / f"{cell_name}-run{run:02d}-client.json").read_text())["writes"]
-    arrived = json.loads((out / f"{cell_name}-run{run:02d}-server.json").read_text())["arrived"]
-    write_time = {(int(row[0]), int(row[1])): float(row[2]) for row in writes}
-    latencies = [
-        {"stream": int(row[0]), "index": int(row[1]),
-         "latency_ms": (float(row[2]) - write_time[(int(row[0]), int(row[1]))]) * 1000}
-        for row in arrived
-    ]
-    drop = json.loads((out / f"{cell_name}-run{run:02d}-client.json").read_text())["drop"]
+    client_data = json.loads((out / f"{cell_name}-run{run:02d}-client.json").read_text())
+    if cell["transport"] == "quiclite":
+        writes = client_data["writes"]
+        arrived = json.loads((out / f"{cell_name}-run{run:02d}-server.json").read_text())["arrived"]
+        write_time = {(int(row[0]), int(row[1])): float(row[2]) for row in writes}
+        latencies = [
+            {"stream": int(row[0]), "index": int(row[1]),
+             "latency_ms": (float(row[2]) - write_time[(int(row[0]), int(row[1]))]) * 1000}
+            for row in arrived
+        ]
+        expected_messages = math.ceil(len(writes))
+        drop = client_data["drop"]
+    else:
+        latencies = list(client_data["latencies"])
+        expected_messages = int(client_data["expected"])
+        drop = (
+            {"method": "iptables", "applied": ipt_applied, "rule": " ".join(ipt_rule)}
+            if use_iptables
+            else None
+        )
     info = {
         "mode": "real",
         "seed": seed,
         "messages": len(latencies),
-        "expected_messages": math.ceil(len(writes)),
-        "finished": len(latencies) == len(writes),
+        "expected_messages": expected_messages,
+        "finished": len(latencies) == expected_messages,
         "wall_seconds": round(time.time(), 3),
         "drop": drop,
     }

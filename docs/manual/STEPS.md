@@ -3933,3 +3933,63 @@ same script works whether `--results` points at `bench/results`, at `bench/resul
 message, never a traceback.
 
 ---
+
+## E-W6-04 - make bench regenerates everything
+_Finished: 2026-12-15 13:40:07_
+
+**Files**
+- Makefile: `bench` now runs `python bench/run.py --all --out bench/results` and then `python bench/plot.py --results bench/results`; new `bench-sim` target runs H1-H4 with `--sim` into `/tmp/quiclite-bench-sim` and then plots them; `.PHONY` lists it. Nothing else in the Makefile was touched.
+- bench/README.md: new. What the folder holds, the one-minute dry run, the hours-long real run with sudo, where everything is written, the plot-only commands (`--only`, `--rtt`, `--results`, `--out`), single-scenario and `--loopback` debugging, and what each of the four plots should show.
+
+**What to do**
+No root and about one minute are enough to see the whole pipeline work.
+
+1. Run the dry check:
+   ```
+   make bench-sim
+   ```
+   Expected: four scenario blocks (`H1: 2 cells -> /tmp/quiclite-bench-sim/h1`, then h2, h3,
+   h4), then
+   ```
+   wrote /tmp/quiclite-bench-sim/plots/h1_timeline.png
+   wrote /tmp/quiclite-bench-sim/plots/h2_p99.png
+   wrote /tmp/quiclite-bench-sim/plots/h4_ttfb.png
+   skipped c3_cwnd: no matching logs under /tmp/quiclite-bench-sim
+   ```
+   and exit code 0. It takes about 55 s on the laptop this was written on.
+   Why `/tmp`: a dry run must never be confused with a real measurement.
+
+2. Look at what it wrote: `ls /tmp/quiclite-bench-sim` shows `h1 h2 h3 h4 plots`, and every
+   `h*/` folder has `meta.json`, `runs/*.jsonl` and `cells/*.json`.
+   Why: the plots are only allowed to read these files, so seeing them is the proof.
+
+3. Redraw one plot only, from the same logs (about two seconds):
+   ```
+   python bench/plot.py --results /tmp/quiclite-bench-sim --out /tmp/quiclite-bench-sim/plots --only h4_ttfb
+   ```
+   Expected: a single `wrote ... h4_ttfb.png` line. Nothing is re-measured.
+
+4. Draw the sawtooth from the committed qlog (the dry run has none):
+   ```
+   python bench/plot.py --results bench/results --out /tmp/plots
+   ```
+   Expected: three `skipped ...` lines for the H plots and `wrote /tmp/plots/c3_cwnd.png`.
+
+5. The real thing, when you have root and a free night:
+   ```
+   sudo make bench
+   ```
+   That is `sudo python bench/run.py --all --out bench/results` followed by
+   `python bench/plot.py --results bench/results`. Budget about five hours (the scenario files
+   ask for 30 runs per cell), then check `bench/results/h1/meta.json` in the morning: it holds
+   the kernel, the Python version, the git commit, the exact `tc` commands and the per-cell
+   p50/p95/p99. The four PNGs land in `bench/results/`, which is what gate G6 checks.
+
+6. Without root, `make bench` stops immediately with `real runs need root (netem namespaces)`.
+   That message is the feature: it is impossible to mistake a dry run for a measurement.
+
+Why it is built this way: `bench` and `bench-sim` differ only in `--sim` and the output folder,
+so a bug in the plotting stage shows up in the one-minute check and never needs a full night to
+find. The README repeats every command, so a student with no AI can redo all of it by hand.
+
+---

@@ -1,6 +1,6 @@
-# Progress report (generated 2026-12-15 13:24:25 - do not edit by hand)
+# Progress report (generated 2026-12-15 13:40:07 - do not edit by hand)
 
-**Overall: 98 / 116 required tasks done (84 %)**
+**Overall: 99 / 116 required tasks done (85 %)**
 
 | Role | Done | In progress | Blocked | Todo |
 | --- | --- | --- | --- | --- |
@@ -8,7 +8,7 @@
 | B | 15 | 0 | 0 | 2 |
 | C | 15 | 0 | 0 | 2 |
 | D | 12 | 0 | 0 | 2 |
-| E | 25 | 0 | 0 | 7 |
+| E | 26 | 0 | 0 | 6 |
 
 ## In progress
 - none
@@ -21,9 +21,10 @@
 - B: nothing ready
 - C: nothing ready
 - D: nothing ready
-- E: E-W6-04 - make bench regenerates everything
+- E: E-W6-05 - E5 man-in-the-middle demonstration
 
 ## Recently finished
+- E-W6-04 - make bench regenerates everything (2026-12-15 13:40:07)
 - E-W6-03 - Plots (2026-12-15 13:24:25)
 - E-W6-02 - Benchmark runner (human steps inside) (2026-12-15 12:12:40)
 - E-W6-01 - Scenario files for H1 to H5 (2026-12-15 11:47:21)
@@ -38,4 +39,3 @@
 - E-W5-02 - Nightly CI soak (2026-12-14 15:27:28)
 - E-W5-01 - Soak tool with invariants and watchdog (2026-12-14 15:20:00)
 - D-W5-02 - Timer drift and resource cleanup (2026-12-14 15:08:19)
-- D-W5-01 - R7 blackhole (2026-12-14 14:54:10)

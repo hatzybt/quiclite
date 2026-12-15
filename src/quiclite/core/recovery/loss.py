@@ -105,14 +105,21 @@ class Recovery:
         self.pto_count = 0
         return AckResult(acked, lost)
 
-    def detect_lost(self, now: float) -> list[SentPacket]:
-        """Packet- and time-threshold loss detection (spec 03 section 6, step 5).
+    def _record_lost_packets(self, lost: list[SentPacket], now: float) -> None:
+        """Remove lost packets from flight, record for spurious-loss tracking, and notify CC."""
+        for pkt in lost:
+            self._sent.pop(pkt.pn)
+            if pkt.in_flight:
+                self.bytes_in_flight -= pkt.size
+            self.lost_pns.append(pkt.pn)
+            self._lost_min = pkt.pn if self._lost_min is None else min(self._lost_min, pkt.pn)
+            self._lost_max = pkt.pn if self._lost_max is None else max(self._lost_max, pkt.pn)
+        # Many losses in one flight still cause ONE NewReno reduction (ADR 0008).
+        self._cc.on_packets_lost(lost, now)
+        self._sync_cwnd()
 
-        Only packets with ``pn <= largest_acked`` can be declared lost. A packet is
-        lost when 3 newer packets were acked (packet threshold) or when it has been
-        in flight for at least ``loss_delay`` (time threshold). Waiting packets arm
-        ``loss_time`` to the earliest ``time_sent + loss_delay``.
-        """
+    def detect_lost(self, now: float) -> list[SentPacket]:
+        """Packet- and time-threshold loss detection (spec 03 section 6, step 5)."""
         rtt = max(self.smoothed_rtt, self._rtt.latest_rtt)
         loss_delay = max(K_TIME_THRESHOLD * rtt, K_GRANULARITY)
         lost: list[SentPacket] = []
@@ -127,27 +134,8 @@ class Recovery:
             else:
                 waiting_until.append(pkt.time_sent + loss_delay)
 
-        for pkt in lost:
-            self._sent.pop(pkt.pn)
-            if pkt.in_flight:
-                self.bytes_in_flight -= pkt.size
-
-        # spec 03 section 6 step 8: remember what we declared lost (bounded deque).
         if lost:
-            for pkt in lost:
-                self.lost_pns.append(pkt.pn)
-                self._lost_min = (
-                    pkt.pn if self._lost_min is None else min(self._lost_min, pkt.pn)
-                )
-                self._lost_max = (
-                    pkt.pn if self._lost_max is None else max(self._lost_max, pkt.pn)
-                )
-
-        if lost:
-            # Many losses in one flight still cause ONE NewReno reduction (ADR 0008).
-            self._cc.on_packets_lost(lost, now)
-            self._sync_cwnd()
-
+            self._record_lost_packets(lost, now)
         self.loss_time = min(waiting_until) if waiting_until else None
         return sorted(lost, key=lambda pkt: pkt.pn)
 

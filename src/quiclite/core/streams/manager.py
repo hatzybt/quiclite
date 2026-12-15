@@ -119,14 +119,8 @@ class StreamManager:
             self._sent_fin.add(stream_id)
         return StreamFrame(stream_id, offset, data, fin)
 
-    def pop_frames(self, max_bytes: int) -> list[StreamFrame]:
-        """Frames whose ENCODED size sums to <= max_bytes. Lost data first, then round-robin."""
-        frames: list[StreamFrame] = []
-        remaining = max_bytes
-        if remaining <= 0:
-            return frames
-
-        # (1) Retransmissions first, in stream-id order.
+    def _pop_retransmits(self, remaining: int, frames: list[StreamFrame]) -> int:
+        """Pop lost STREAM ranges first in stream-id order; return remaining budget."""
         retransmit_ids = sorted(
             stream_id
             for stream_id, state in self._streams.items()
@@ -145,35 +139,43 @@ class StreamManager:
                 remaining -= encoded_size(frame)
             if remaining <= 0:
                 break
+        return remaining
 
-        # (2) New data: one chunk per stream per turn, keeping the pointer across calls.
-        if remaining > 0:
-            ids = sorted(
-                stream_id
-                for stream_id, state in self._streams.items()
-                if state.send.has_pending() and not self._is_retransmit(stream_id)
-            )
-            if self._rr_last is None:
-                index = 0
-            else:
-                later = [i for i, sid in enumerate(ids) if sid > self._rr_last]
-                index = later[0] if later else 0
-            while ids and remaining > 0:
-                stream_id = ids[index]
-                frame = self._pop_one(stream_id, remaining)
-                if frame is None:
-                    ids.pop(index)
-                    if not ids:
-                        break
-                    if index >= len(ids):
-                        index = 0
-                    continue
-                frames.append(frame)
-                remaining -= encoded_size(frame)
-                self._rr_last = stream_id
-                index += 1
+    def _pop_new_round_robin(self, remaining: int, frames: list[StreamFrame]) -> None:
+        """Pop fresh STREAM chunks round-robin across streams, preserving the cursor."""
+        ids = sorted(
+            stream_id
+            for stream_id, state in self._streams.items()
+            if state.send.has_pending() and not self._is_retransmit(stream_id)
+        )
+        if self._rr_last is None:
+            index = 0
+        else:
+            later = [i for i, sid in enumerate(ids) if sid > self._rr_last]
+            index = later[0] if later else 0
+        while ids and remaining > 0:
+            stream_id = ids[index]
+            frame = self._pop_one(stream_id, remaining)
+            if frame is None:
+                ids.pop(index)
+                if not ids:
+                    break
                 if index >= len(ids):
                     index = 0
+                continue
+            frames.append(frame)
+            remaining -= encoded_size(frame)
+            self._rr_last = stream_id
+            index = (index + 1) % len(ids)
+
+    def pop_frames(self, max_bytes: int) -> list[StreamFrame]:
+        """Frames whose ENCODED size sums to <= max_bytes. Lost data first, then round-robin."""
+        frames: list[StreamFrame] = []
+        if max_bytes <= 0:
+            return frames
+        remaining = self._pop_retransmits(max_bytes, frames)
+        if remaining > 0:
+            self._pop_new_round_robin(remaining, frames)
         return frames
 
     def check_frames(self, frames: Sequence[StreamFrame]) -> None:

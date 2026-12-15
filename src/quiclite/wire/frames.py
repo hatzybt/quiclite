@@ -79,6 +79,21 @@ def _validate_ack(frame: AckFrame) -> None:
         previous_start = start
 
 
+def _encode_ack(frame: AckFrame) -> bytes:
+    """Encode an AckFrame after validating its range invariants."""
+    _validate_ack(frame)
+    parts = [
+        b"\x02",
+        encode_varint(frame.largest),
+        encode_varint(frame.delay_us),
+        encode_varint(len(frame.ranges)),
+    ]
+    for start, end in frame.ranges:
+        parts.append(encode_varint(start))
+        parts.append(encode_varint(end))
+    return b"".join(parts)
+
+
 def encode_frame(frame: Frame) -> bytes:
     """Encode one frame exactly as spec section 5 lays it out."""
     if isinstance(frame, PingFrame):
@@ -86,16 +101,14 @@ def encode_frame(frame: Frame) -> bytes:
     if isinstance(frame, PaddingFrame):
         if frame.length < 0:
             raise ValueError(f"padding length is negative: {frame.length}")
-        # One 0x00 byte per padding byte; no length field.
         return b"\x00" * frame.length
     if isinstance(frame, StreamFrame):
-        data_len = encode_varint(len(frame.data))
         type_byte = b"\x09" if frame.fin else b"\x08"
         return (
             type_byte
             + encode_varint(frame.stream_id)
             + encode_varint(frame.offset)
-            + data_len
+            + encode_varint(len(frame.data))
             + frame.data
         )
     if isinstance(frame, CryptoFrame):
@@ -109,18 +122,68 @@ def encode_frame(frame: Frame) -> bytes:
         reason = frame.reason.encode("utf-8")
         return b"\x1c" + encode_varint(frame.error_code) + encode_varint(len(reason)) + reason
     if isinstance(frame, AckFrame):
-        _validate_ack(frame)
-        parts = [
-            b"\x02",
-            encode_varint(frame.largest),
-            encode_varint(frame.delay_us),
-            encode_varint(len(frame.ranges)),
-        ]
-        for start, end in frame.ranges:
-            parts.append(encode_varint(start))
-            parts.append(encode_varint(end))
-        return b"".join(parts)
+        return _encode_ack(frame)
     raise TypeError(f"not a frame: {type(frame).__name__}")
+
+
+def _decode_ack(buf: bytes, pos: int) -> tuple[AckFrame, int]:
+    """Decode an AckFrame body starting after the 0x02 type byte."""
+    largest, pos = decode_varint(buf, pos)
+    delay_us, pos = decode_varint(buf, pos)
+    count, pos = decode_varint(buf, pos)
+    if not 1 <= count <= _ACK_MAX_RANGES:
+        raise DecodeError(f"ACK count must be 1..{_ACK_MAX_RANGES}, got {count}")
+    ranges: list[tuple[int, int]] = []
+    previous_start: int | None = None
+    for _ in range(count):
+        start, pos = decode_varint(buf, pos)
+        range_end, pos = decode_varint(buf, pos)
+        if start > range_end:
+            raise DecodeError(f"ACK range start {start} is after its end {range_end}")
+        if previous_start is not None and range_end >= previous_start - 1:
+            raise DecodeError("ACK ranges must be newest first with a gap between them")
+        ranges.append((start, range_end))
+        previous_start = start
+    if ranges[0][1] != largest:
+        raise DecodeError("ACK largest must equal the newest range end")
+    return AckFrame(largest, delay_us, tuple(ranges)), pos
+
+
+def _decode_one_frame(buf: bytes, pos: int, end: int) -> tuple[Frame, int]:
+    """Decode a single frame at ``pos`` and return ``(frame, next_pos)``."""
+    type_byte = buf[pos]
+    pos += 1
+    if type_byte == 0x00:
+        start = pos - 1
+        while pos < end and buf[pos] == 0x00:
+            pos += 1
+        return PaddingFrame(pos - start), pos
+    if type_byte == 0x01:
+        return PingFrame(), pos
+    if type_byte == 0x02:
+        return _decode_ack(buf, pos)
+    if type_byte == 0x06:
+        offset, pos = decode_varint(buf, pos)
+        length, pos = decode_varint(buf, pos)
+        if length > end - pos:
+            raise DecodeError(f"CRYPTO length {length} is larger than the bytes left")
+        return CryptoFrame(offset, buf[pos : pos + length]), pos + length
+    if type_byte in (0x08, 0x09):
+        stream_id, pos = decode_varint(buf, pos)
+        offset, pos = decode_varint(buf, pos)
+        length, pos = decode_varint(buf, pos)
+        if length > end - pos:
+            raise DecodeError(f"STREAM length {length} is larger than the bytes left")
+        frame = StreamFrame(stream_id, offset, buf[pos : pos + length], fin=type_byte == 0x09)
+        return frame, pos + length
+    if type_byte == 0x1C:
+        error_code, pos = decode_varint(buf, pos)
+        reason_len, pos = decode_varint(buf, pos)
+        if reason_len > end - pos:
+            raise DecodeError(f"CONNECTION_CLOSE reason_len {reason_len} is too large")
+        reason = buf[pos : pos + reason_len].decode("utf-8", errors="replace")
+        return CloseFrame(error_code, reason), pos + reason_len
+    raise DecodeError(f"unknown frame type 0x{type_byte:02x}")
 
 
 def decode_frames(buf: bytes) -> list[Frame]:
@@ -129,64 +192,8 @@ def decode_frames(buf: bytes) -> list[Frame]:
     pos = 0
     end = len(buf)
     while pos < end:
-        type_byte = buf[pos]
-        pos += 1
-        if type_byte == 0x00:
-            # Collapse a whole run of padding bytes into one frame.
-            start = pos - 1
-            while pos < end and buf[pos] == 0x00:
-                pos += 1
-            frames.append(PaddingFrame(pos - start))
-        elif type_byte == 0x01:
-            frames.append(PingFrame())
-        elif type_byte == 0x02:
-            largest, pos = decode_varint(buf, pos)
-            delay_us, pos = decode_varint(buf, pos)
-            count, pos = decode_varint(buf, pos)
-            if not 1 <= count <= _ACK_MAX_RANGES:
-                raise DecodeError(f"ACK count must be 1..{_ACK_MAX_RANGES}, got {count}")
-            ranges: list[tuple[int, int]] = []
-            previous_start: int | None = None
-            for _ in range(count):
-                start, pos = decode_varint(buf, pos)
-                range_end, pos = decode_varint(buf, pos)
-                if start > range_end:
-                    raise DecodeError(f"ACK range start {start} is after its end {range_end}")
-                if previous_start is not None and range_end >= previous_start - 1:
-                    raise DecodeError("ACK ranges must be newest first with a gap between them")
-                ranges.append((start, range_end))
-                previous_start = start
-            if ranges[0][1] != largest:
-                raise DecodeError("ACK largest must equal the newest range end")
-            frames.append(AckFrame(largest, delay_us, tuple(ranges)))
-        elif type_byte == 0x06:
-            offset, pos = decode_varint(buf, pos)
-            length, pos = decode_varint(buf, pos)
-            if length > end - pos:
-                raise DecodeError(f"CRYPTO length {length} is larger than the bytes left")
-            frames.append(CryptoFrame(offset, buf[pos : pos + length]))
-            pos += length
-        elif type_byte in (0x08, 0x09):
-            stream_id, pos = decode_varint(buf, pos)
-            offset, pos = decode_varint(buf, pos)
-            length, pos = decode_varint(buf, pos)
-            if length > end - pos:
-                raise DecodeError(f"STREAM length {length} is larger than the bytes left")
-            frames.append(
-                StreamFrame(stream_id, offset, buf[pos : pos + length], fin=type_byte == 0x09)
-            )
-            pos += length
-        elif type_byte == 0x1C:
-            error_code, pos = decode_varint(buf, pos)
-            reason_len, pos = decode_varint(buf, pos)
-            if reason_len > end - pos:
-                raise DecodeError(f"CONNECTION_CLOSE reason_len {reason_len} is too large")
-            # Bad UTF-8 is not fatal: the spec says decode with errors="replace".
-            reason = buf[pos : pos + reason_len].decode("utf-8", errors="replace")
-            frames.append(CloseFrame(error_code, reason))
-            pos += reason_len
-        else:
-            raise DecodeError(f"unknown frame type 0x{type_byte:02x}")
+        frame, pos = _decode_one_frame(buf, pos, end)
+        frames.append(frame)
     return frames
 
 

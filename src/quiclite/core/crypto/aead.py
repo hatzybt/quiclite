@@ -1,7 +1,7 @@
 """AES-128-GCM packet protection (owner D)."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -30,24 +30,28 @@ class PacketKeys:
     send_iv: bytes  # 12 bytes
     recv_key: bytes  # 16 bytes
     recv_iv: bytes  # 12 bytes
+    _send_aead: AESGCM = field(init=False, repr=False, compare=False, hash=False)
+    _recv_aead: AESGCM = field(init=False, repr=False, compare=False, hash=False)
 
     def __post_init__(self) -> None:
         if len(self.send_key) != KEY_LEN or len(self.recv_key) != KEY_LEN:
             raise ValueError(f"AES-128-GCM keys must be {KEY_LEN} bytes")
         if len(self.send_iv) != IV_LEN or len(self.recv_iv) != IV_LEN:
             raise ValueError(f"AES-128-GCM IVs must be {IV_LEN} bytes")
+        object.__setattr__(self, "_send_aead", AESGCM(self.send_key))
+        object.__setattr__(self, "_recv_aead", AESGCM(self.recv_key))
 
     def seal(self, header: bytes, pn: int, plaintext: bytes) -> bytes:
         """header = the 17 header bytes (used as AAD). Returns ciphertext || tag."""
         if len(header) != HEADER_LEN:
             raise ValueError(f"header AAD must be {HEADER_LEN} bytes, got {len(header)}")
-        return AESGCM(self.send_key).encrypt(_nonce(self.send_iv, pn), plaintext, header)
+        return self._send_aead.encrypt(_nonce(self.send_iv, pn), plaintext, header)
 
     def open(self, header: bytes, pn: int, ciphertext: bytes) -> bytes:
         """Raises AuthError (from quiclite.wire.errors) if the tag does not verify."""
         if len(header) != HEADER_LEN:
             raise ValueError(f"header AAD must be {HEADER_LEN} bytes, got {len(header)}")
         try:
-            return AESGCM(self.recv_key).decrypt(_nonce(self.recv_iv, pn), ciphertext, header)
+            return self._recv_aead.decrypt(_nonce(self.recv_iv, pn), ciphertext, header)
         except InvalidTag as exc:
             raise AuthError("AEAD tag check failed") from exc

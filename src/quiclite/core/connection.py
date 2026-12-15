@@ -53,7 +53,6 @@ from quiclite.wire.header import (
 from quiclite.wire.varint import varint_size
 
 _MAX_PACKETS_PER_CALL = 20
-_MAX_WIRE_PN = (1 << 62) - 1
 
 
 class Connection:
@@ -159,6 +158,23 @@ class Connection:
         """qlog uses short upper-case names, e.g. STREAM, ACK, CRYPTO, CLOSE."""
         return [type(frame).__name__.removesuffix("Frame").upper() for frame in frames]
 
+    def _log_packet_sent(
+        self, now: float, pn: int, size: int, ack_eliciting: bool, frames: Sequence[Frame]
+    ) -> None:
+        """Emit metrics and packet_sent qlog entries for one sent packet."""
+        self._emit_metrics(now)
+        self._qlog(
+            now,
+            "packet_sent",
+            {
+                "pn": pn,
+                "size": size,
+                "ack_eliciting": ack_eliciting,
+                "frames": self._frame_names(frames),
+                "stream_ids": [f.stream_id for f in frames if isinstance(f, StreamFrame)],
+            },
+        )
+
     def _emit_packet(
         self, frames: list[Frame], flags: int, now: float, pad_to: int | None = None
     ) -> bytes:
@@ -169,16 +185,13 @@ class Connection:
             if used < pad_to:
                 frames = [*frames, PaddingFrame(pad_to - used)]
 
-        header = Header(flags=flags, cid=self.cid, pn=self.pn)
-        header_bytes = encode_header(header)
+        header_bytes = encode_header(Header(flags=flags, cid=self.cid, pn=self.pn))
         plaintext = encode_frames(frames)
         if self._is_sealed(flags):
             assert self.handshake.keys is not None  # guaranteed by _is_sealed
             body = self.handshake.keys.seal(header_bytes, self.pn, plaintext)
         else:
             body = plaintext
-        # ``encode_packet`` would call ``encode_header`` a second time; the bytes above are
-        # already exactly that (profiled in task A-W6-02: 34.5k packets, header twice).
         datagram = header_bytes + body
 
         pn = self.pn
@@ -188,18 +201,7 @@ class Connection:
             self.recovery.on_packet_sent(pn, now, len(datagram), True, frames)
             self._last_activity = now
         self.stats["packets_sent"] += 1
-        self._emit_metrics(now)
-        self._qlog(
-            now,
-            "packet_sent",
-            {
-                "pn": pn,
-                "size": len(datagram),
-                "ack_eliciting": ack_eliciting,
-                "frames": self._frame_names(frames),
-                "stream_ids": [f.stream_id for f in frames if isinstance(f, StreamFrame)],
-            },
-        )
+        self._log_packet_sent(now, pn, len(datagram), ack_eliciting, frames)
         return datagram
 
     def _handle_frame(self, frame: Frame, now: float) -> CloseFrame | None:
@@ -264,129 +266,108 @@ class Connection:
                 if isinstance(lost_frame, CryptoFrame) and not self._handshake_done_emitted:
                     self.crypto_queue.append(lost_frame)
 
-    def receive_datagram(self, data: bytes, now: float) -> None:
-        """Receive one datagram following docs/spec/03-algorithms.md section 4."""
-        # 1. A bad header (or un-ACKable pn >= 2^62) is counted and dropped.
+    def _decode_and_validate_packet(
+        self, data: bytes, now: float
+    ) -> tuple[Header, list[Frame], bool] | None:
+        """Decode, decrypt, CID-check, and frame-validate one datagram; None to drop."""
         try:
             header, body = decode_packet(data)
         except DecodeError:
             self.stats["decode_errors"] += 1
-            return
-        if header.pn > _MAX_WIRE_PN:
-            self.stats["decode_errors"] += 1
-            return
-
-        # 2. A closed connection ignores everything.
+            return None
         if self.closed:
-            return
-
-        # Post-handshake plaintext HANDSHAKE packets cannot carry valid encrypted traffic
-        # and must not poison the shared PN space or spoof ACKs (ADR 0006).
-        if (
-            self.config.encrypt
-            and self._handshake_done_emitted
-            and header.flags == FLAG_HANDSHAKE
-        ):
-            return
-
-        # 3. Plaintext mode: HANDSHAKE is always plain and ONE_RTT is plain when
-        # config.encrypt is False. Run AEAD before CID matching on sealed packets so
-        # wire bit-flips in the 17-byte AAD header are counted as auth_failures.
+            return None
+        if self.config.encrypt and self._handshake_done_emitted and header.flags == FLAG_HANDSHAKE:
+            return None
         sealed = header.flags == FLAG_ONE_RTT and self.config.encrypt
         if sealed:
             keys = self.handshake.keys
             if keys is None:
-                return
+                return None
             try:
                 body = keys.open(data[:HEADER_LEN], header.pn, body)
             except AuthError:
                 self.stats["auth_failures"] += 1
                 self._qlog(now, "auth_failure", {"pn": header.pn})
-                return
-
-        # Enforce CID match on the client and on the server once learned.
+                return None
         if (self.is_client or self._received_packet) and header.cid != self.cid:
-            return
-
-        # 4. Bad frames close a sealed packet; a bad plaintext HANDSHAKE is dropped.
+            return None
         try:
             frames = decode_frames(body)
         except DecodeError:
             if sealed:
                 self._emit_close(ERR_PROTOCOL_VIOLATION, "malformed frames", now)
-            return
+            return None
+        if not self._packet_frames_allowed(header.flags, frames, now):
+            return None
+        return header, frames, sealed
 
-        # Spec 01 §6: enforce which frames may travel in each packet type.
-        if header.flags == FLAG_HANDSHAKE:
+    def _packet_frames_allowed(self, flags: int, frames: Sequence[Frame], now: float) -> bool:
+        """Enforce spec 01 §6 frame-in-packet-type rules; False means drop or closed."""
+        if flags == FLAG_HANDSHAKE:
             allowed: tuple[type[Frame], ...] = (
                 (CryptoFrame, AckFrame, PaddingFrame, PingFrame, CloseFrame)
                 if self.handshake.keys is None
                 else (CryptoFrame, AckFrame, PaddingFrame, PingFrame)
             )
-            if any(not isinstance(frame, allowed) for frame in frames):
-                return
-        elif any(isinstance(frame, CryptoFrame) for frame in frames):
+            return all(isinstance(frame, allowed) for frame in frames)
+        if any(isinstance(frame, CryptoFrame) for frame in frames):
             self._emit_close(ERR_PROTOCOL_VIOLATION, "CRYPTO in ONE_RTT", now)
-            return
+            return False
+        return True
 
-        # 5. Replay protection: a duplicated pn changes nothing else.
-        if self.ack_tracker.is_duplicate(header.pn):
-            self.stats["duplicates"] += 1
-            return
-
-        # Pre-check all STREAM frames atomically before mutating any connection state.
+    def _apply_frames(
+        self, frames: Sequence[Frame], sealed: bool, now: float
+    ) -> tuple[bool, CloseFrame | None]:
+        """Atomically pre-check STREAM windows and dispatch frames; False means drop packet."""
         stream_frames = [frame for frame in frames if isinstance(frame, StreamFrame)]
-        if stream_frames:
-            try:
-                self.streams.check_frames(stream_frames)
-            except ReceiveWindowExceeded:
-                return
-            except ProtocolError as exc:
-                if sealed:
-                    self._emit_close(ERR_PROTOCOL_VIOLATION, str(exc), now)
-                return
-
-        # 6. Dispatch frames in order.
-        ack_eliciting = any(is_ack_eliciting(frame) for frame in frames)
-        close_frame: CloseFrame | None = None
         try:
+            if stream_frames:
+                self.streams.check_frames(stream_frames)
+            close_frame: CloseFrame | None = None
             for frame in frames:
                 close_frame = self._handle_frame(frame, now)
                 if close_frame is not None:
                     break
+            return True, close_frame
         except ReceiveWindowExceeded:
-            # 7. Drop the whole packet and do NOT ack it.
-            return
+            return False, None
         except ProtocolError as exc:
             if sealed:
                 self._emit_close(ERR_PROTOCOL_VIOLATION, str(exc), now)
+            return False, None
+
+    def receive_datagram(self, data: bytes, now: float) -> None:
+        """Receive one datagram following docs/spec/03-algorithms.md section 4."""
+        parsed = self._decode_and_validate_packet(data, now)
+        if parsed is None:
+            return
+        header, frames, sealed = parsed
+        if self.ack_tracker.is_duplicate(header.pn):
+            self.stats["duplicates"] += 1
             return
 
-        # Latch the server's CID only after the first packet passes validation.
+        ack_eliciting = any(is_ack_eliciting(frame) for frame in frames)
+        ok, close_frame = self._apply_frames(frames, sealed, now)
+        if not ok:
+            return
+
         if not self.is_client and not self._received_packet:
             self.cid = header.cid
         self._received_packet = True
-
-        # 8. A packet we kept is recorded (and will be acked by the send path).
         self.ack_tracker.on_packet_received(header.pn, now, ack_eliciting)
         self._last_activity = now
         self.stats["packets_received"] += 1
         self._qlog(now, "packet_received", {"pn": header.pn, "size": len(data)})
-
         if close_frame is not None:
             self._emit_close(close_frame.error_code, close_frame.reason, now)
             return
 
-        # 9. In-order stream bytes become app events.
         for stream_id, stream_data, fin in self.streams.read_ready():
             self.events.append(StreamData(stream_id, stream_data, fin))
             self._qlog(
-                now,
-                "stream_data",
-                {"stream_id": stream_id, "nbytes": len(stream_data), "fin": fin},
+                now, "stream_data", {"stream_id": stream_id, "nbytes": len(stream_data), "fin": fin}
             )
-
-        # 10. Tell the app when the handshake finished.
         self._maybe_handshake_done(header.flags, now)
 
     def _fit_close_frame(self, frame: CloseFrame, flags: int) -> CloseFrame:
@@ -400,12 +381,66 @@ class Connection:
         reason = raw.decode("utf-8", errors="ignore")
         return CloseFrame(frame.error_code, reason)
 
+    def _pop_queued_crypto(self, frames: list[Frame]) -> bool:
+        """Append queued CRYPTO frames that fit a HANDSHAKE packet; True if any added."""
+        room = self._budget_left(frames, FLAG_HANDSHAKE)
+        pending, self.crypto_queue = self.crypto_queue, []
+        added = False
+        for crypto_frame in pending:
+            size = encoded_size(crypto_frame)
+            if size > room:
+                self.crypto_queue.append(crypto_frame)
+                continue
+            frames.append(crypto_frame)
+            room -= size
+            added = True
+        return added
+
+    def _build_next_datagram(self, now: float, probes_left: int) -> bytes | None:
+        """Build and emit the next outgoing datagram, or None if nothing to send."""
+        frames: list[Frame] = []
+        pad_to = (
+            self.config.max_datagram_size
+            if self.is_client
+            and not self._first_datagram_sent
+            and not self._handshake_done_emitted
+            else None
+        )
+        flags = (
+            FLAG_HANDSHAKE if (pad_to is not None or self.handshake.keys is None) else FLAG_ONE_RTT
+        )
+        if self.ack_tracker.should_send_ack():
+            ack = self.ack_tracker.build_ack(now)
+            if ack is not None:
+                frames.append(ack)
+                self.ack_tracker.on_ack_sent()
+
+        if self.crypto_queue and not self._handshake_done_emitted:
+            if self._pop_queued_crypto(frames):
+                flags = FLAG_HANDSHAKE
+        elif self.handshake.keys is not None and (
+            self.recovery.can_send(self.config.max_datagram_size) or probes_left > 0
+        ):
+            flags = FLAG_ONE_RTT
+            frames.extend(self.streams.pop_frames(self._budget_left(frames, flags)))
+
+        if probes_left > 0 and not any(is_ack_eliciting(frame) for frame in frames):
+            probe_frames = self._probe_frames(self._budget_left(frames, flags))
+            if any(isinstance(frame, CryptoFrame) for frame in probe_frames):
+                flags = FLAG_HANDSHAKE
+            frames.extend(probe_frames)
+
+        if not frames and pad_to is None:
+            return None
+        datagram = self._emit_packet(frames, flags, now, pad_to=pad_to)
+        if pad_to is not None:
+            self._first_datagram_sent = True
+        return datagram
+
     def datagrams_to_send(self, now: float) -> list[bytes]:
         """Build outgoing datagrams following docs/spec/03-algorithms.md section 3."""
         if self.closed:
             return []
-
-        # Step 1: a pending close goes out alone, once, then the connection closes.
         if self._pending_close is not None:
             flags = FLAG_ONE_RTT if self.handshake.keys is not None else FLAG_HANDSHAKE
             close_frame = self._fit_close_frame(self._pending_close, flags)
@@ -420,70 +455,14 @@ class Connection:
             return [datagram]
 
         out: list[bytes] = []
-        # 3e / ADR-0001 item 11: one PTO sends TWO probe packets, so count them here
-        # and clear recovery.probe_needed only after both have been built.
         probes_left = 2 if self.recovery.probe_needed else 0
-
         for _ in range(_MAX_PACKETS_PER_CALL):
-            frames: list[Frame] = []
-            # 3a. The client's first datagram (the ClientHello) is padded to full size.
-            pad_to = (
-                self.config.max_datagram_size
-                if self.is_client
-                and not self._first_datagram_sent
-                and not self._handshake_done_emitted
-                else None
-            )
-            flags = (
-                FLAG_HANDSHAKE
-                if (pad_to is not None or self.handshake.keys is None)
-                else FLAG_ONE_RTT
-            )
-
-            # 3b. An ACK when one is due; ACK-only packets are not tracked by recovery.
-            if self.ack_tracker.should_send_ack():
-                ack = self.ack_tracker.build_ack(now)
-                if ack is not None:
-                    frames.append(ack)
-                    self.ack_tracker.on_ack_sent()
-
-            if self.crypto_queue and not self._handshake_done_emitted:
-                # 3c. Queued CRYPTO goes out in a plaintext HANDSHAKE packet, inside the budget.
-                room = self._budget_left(frames, FLAG_HANDSHAKE)
-                pending, self.crypto_queue = self.crypto_queue, []
-                for crypto_frame in pending:
-                    size = encoded_size(crypto_frame)
-                    if size > room:
-                        self.crypto_queue.append(crypto_frame)  # stays queued for the next packet
-                        continue
-                    frames.append(crypto_frame)
-                    room -= size
-                if any(isinstance(frame, CryptoFrame) for frame in frames):
-                    flags = FLAG_HANDSHAKE
-            elif self.handshake.keys is not None and (
-                self.recovery.can_send(self.config.max_datagram_size) or probes_left > 0
-            ):
-                # 3d. Stream data waits until the handshake completed (no 0-RTT).
-                flags = FLAG_ONE_RTT
-                frames.extend(self.streams.pop_frames(self._budget_left(frames, flags)))
-
-            # 3e. A probe packet must be ack-eliciting: CRYPTO, else data, else PING.
-            if probes_left > 0 and not any(is_ack_eliciting(frame) for frame in frames):
-                probe_frames = self._probe_frames(self._budget_left(frames, flags))
-                if any(isinstance(frame, CryptoFrame) for frame in probe_frames):
-                    flags = FLAG_HANDSHAKE  # CRYPTO may only travel in a HANDSHAKE packet
-                frames.extend(probe_frames)
-
-            # 3f. Nothing to send: stop the loop (the padded first datagram is the exception).
-            if not frames and pad_to is None:
+            packet = self._build_next_datagram(now, probes_left)
+            if packet is None:
                 break
-
-            out.append(self._emit_packet(frames, flags, now, pad_to=pad_to))
-            if pad_to is not None:
-                self._first_datagram_sent = True
+            out.append(packet)
             if probes_left > 0:
                 probes_left -= 1
-
         if probes_left == 0:
             self.recovery.probe_needed = False
         return out

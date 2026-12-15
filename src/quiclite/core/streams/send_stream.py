@@ -147,7 +147,7 @@ class SendStream:
         this only reads the acked/pending bookkeeping. A pending FIN after every
         byte is acked comes back as an empty frame at ``final_size``.
         """
-        if max_len <= 0 or self._final_size is None:
+        if max_len <= 0:
             return None
         position = 0
         next_acked_start: int | None = None

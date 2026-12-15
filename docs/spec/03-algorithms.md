@@ -30,10 +30,11 @@ Plain rules, no tricks. If something here is unclear, do NOT guess: follow docs/
       re-queued from a loss report, or answered after the handshake completes; completion
       clears the queue (ADR 0006).
    d. Else, if the handshake is complete and (`recovery.can_send(1200)` or `recovery.probe_needed`): add `streams.pop_frames(budget_left)`.
-   e. If `probe_needed` and no ack-eliciting frame was added: add the probe content (ADR-0001 item 11):
+   e. If `probe_needed` and no ack-eliciting frame was added: add the probe content (ADR-0001 item 11, ADR 0003, ADR 0010):
       unacked CRYPTO while the handshake is incomplete, else new stream data, else the oldest
-      unacked stream range TRIMMED so its encoded frame fits the budget (never FIN on a trimmed
-      range), else a PING. Send two probe packets, then clear `probe_needed`.
+      unacked stream range (on both open `fin=False` and finished `fin=True` streams) TRIMMED so
+      its encoded frame fits the budget (never FIN on a trimmed range), else a PING. Send two
+      probe packets, then clear `probe_needed`.
    f. If `frames` is empty: stop the loop.
    g. Encode frames; seal when flags are ONE_RTT and `config.encrypt`; build header with the next pn; pn += 1.
    h. If the packet has an ack-eliciting frame: `recovery.on_packet_sent(pn, now, len(datagram), True, frames)`. ACK-only packets are NOT tracked.

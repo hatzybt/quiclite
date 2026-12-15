@@ -260,7 +260,7 @@ def test_probe_before_the_handshake_resends_the_client_hello() -> None:
 
 
 def test_probe_repeats_waiting_stream_data_before_a_ping() -> None:
-    """ADR-0001 item 11 order: new stream data first, PING only when there is none."""
+    """ADR 0003 / ADR 0010: new stream data first, then oldest unacked stream data, else PING."""
     client, server = _pair()
     _, _, now = _run_until_handshake(client, server)
 
@@ -274,8 +274,19 @@ def test_probe_repeats_waiting_stream_data_before_a_ping() -> None:
         StreamFrame(0, 0, b"again")
     ]
     assert PingFrame() not in first
-    assert PingFrame() in second  # the data is already in flight, so the second probe pings
+    assert [frame for frame in second if isinstance(frame, StreamFrame)] == [
+        StreamFrame(0, 0, b"again")
+    ]
     assert client.recovery.probe_needed is False
+
+    # Once all stream data is delivered and acknowledged, a PTO probe falls back to PING.
+    for datagram in datagrams:
+        server.receive_datagram(datagram, now + STEP)
+    _, _, now = _run_rounds(client, server, 3, now + STEP)
+    client.recovery.probe_needed = True
+    ping_probes = client.datagrams_to_send(now + STEP)
+    assert len(ping_probes) == 2
+    assert all(PingFrame() in _frames_of([d]) for d in ping_probes)
 
 
 # ------------------------------------- A-W5-80: packet size and CRYPTO after the handshake

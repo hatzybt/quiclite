@@ -144,13 +144,8 @@ class Recovery:
                 )
 
         if lost:
-            # Many losses in one flight still cause ONE NewReno reduction.
+            # Many losses in one flight still cause ONE NewReno reduction (ADR 0008).
             self._cc.on_packets_lost(lost, now)
-            # C4: a NewReno cut may fall below the bytes still in flight. Keep the
-            # window at least one packet above them so the simulator invariant holds.
-            self._cc.cwnd = max(
-                self._cc.cwnd, self.bytes_in_flight - self.config.max_datagram_size
-            )
             self._sync_cwnd()
 
         self.loss_time = min(waiting_until) if waiting_until else None

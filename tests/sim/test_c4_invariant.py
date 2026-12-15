@@ -11,7 +11,7 @@ from tools.sim import runner as sim_runner
 from tools.sim.clock import Scheduler
 from tools.sim.link import SimLink
 from tools.sim.runner import Simulation
-from tools.sim.scenario import _TimerNudge
+from tools.soak import C4Checker, Watched
 
 NBYTES = 2_000_000
 RATE_BPS = 10_000_000
@@ -22,8 +22,8 @@ MAX_TIME = 60.0
 
 def _run_transfer(seed: int, loss: float) -> tuple[bool, bytes, bytes]:
     config = Config()
-    client = _TimerNudge(Connection(True, config, random.Random(seed * 8 + 1), 0.0))
-    server = _TimerNudge(Connection(False, config, random.Random(seed * 8 + 2), 0.0))
+    client = Watched(Connection(True, config, random.Random(seed * 8 + 1), 0.0), "client")
+    server = Watched(Connection(False, config, random.Random(seed * 8 + 2), 0.0), "server")
 
     scheduler = Scheduler()
     link_cs = SimLink(
@@ -45,19 +45,7 @@ def _run_transfer(seed: int, loss: float) -> tuple[bool, bytes, bytes]:
         queue_limit=QUEUE_LIMIT,
     )
     sim = Simulation(client, server, link_cs, link_sc, scheduler)
-
-    def check_c4(simulation: Simulation) -> None:
-        for name, side in (("client", simulation.client), ("server", simulation.server)):
-            recovery = side.conn.recovery  # type: ignore[attr-defined]
-            assert recovery.bytes_in_flight <= recovery.cwnd + 1200, (
-                f"seed {seed} loss {loss} {name}: "
-                f"bytes_in_flight={recovery.bytes_in_flight} cwnd={recovery.cwnd}"
-            )
-            assert recovery.cwnd >= 2400, (
-                f"seed {seed} loss {loss} {name}: cwnd={recovery.cwnd}"
-            )
-
-    sim.invariants.append(check_c4)
+    sim.invariants.append(C4Checker())
 
     payload = random.Random(seed).randbytes(NBYTES)
     stream_id = client.conn.open_stream()

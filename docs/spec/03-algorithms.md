@@ -80,7 +80,7 @@ RTT state: `latest_rtt`, `min_rtt`, `smoothed_rtt`, `rttvar`. Before the first s
 - Start: `cwnd = 12000`, `ssthresh = inf`, `recovery_start_time = None`.
 - On acked packets (each, only if `in_flight`): skip growth if `recovery_start_time is not None and pkt.time_sent <= recovery_start_time`. Slow start (`cwnd < ssthresh`): `cwnd += size`. Congestion avoidance: `cwnd += 1200 * size // cwnd`.
 - On a loss event (any lost packets): let `largest_lost_sent = max(time_sent)`. If `recovery_start_time is None or largest_lost_sent > recovery_start_time`: `recovery_start_time = now; ssthresh = max(cwnd // 2, 2400); cwnd = ssthresh`. (Many losses in one flight = ONE reduction.)
-- `can_send(size)` is `bytes_in_flight + size <= cwnd`. Invariants (test C4): `bytes_in_flight <= cwnd + 1200` and `cwnd >= 2400` always.
+- `can_send(size)` is `bytes_in_flight + size <= cwnd`. Invariants (test C4, ADR 0004/0005/0008): `cwnd >= 2400` always, and at the send gate non-probe sends never push `bytes_in_flight` past `cwnd` (a PTO may emit at most 2 probe packets past `cwnd`).
 
 ## 8. Close and idle (owner A)
 - `close()` queues one CONNECTION_CLOSE; after it is sent the connection is closed and ignores everything. Receiving a valid CLOSE emits `Closed(code, reason)` once and closes. No draining period.

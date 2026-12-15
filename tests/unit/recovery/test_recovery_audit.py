@@ -123,6 +123,25 @@ def test_recv09_spurious_loss_fast_path_and_accuracy() -> None:
     assert recovery.spurious_losses == 1
 
 
+def test_recv02_true_newreno_halving_and_no_cwnd_increase_on_loss() -> None:
+    """RECV-02 / ADR 0008: NewReno cuts cwnd to ssthresh and never increases cwnd on loss."""
+    recovery = Recovery(Config())
+    for pn in range(10):
+        recovery.on_packet_sent(pn, now=0.0, size=1200, ack_eliciting=True, frames=[])
+    # Ack pn=3: grows cwnd in slow start to 13200, loses pn=0 -> cuts to ssthresh=6600.
+    res = recovery.on_ack_received(AckFrame(3, 0, ((3, 3),)), now=0.05)
+    assert [pkt.pn for pkt in res.lost] == [0]
+    assert recovery.ssthresh == 6600
+    assert recovery.cwnd == 6600
+
+    # Add probes while in recovery and lose earlier packets in the same epoch: cwnd stays 6600.
+    for pn in range(10, 12):
+        recovery.on_packet_sent(pn, now=0.06, size=1200, ack_eliciting=True, frames=[])
+    res2 = recovery.on_ack_received(AckFrame(6, 0, ((6, 6),)), now=0.07)
+    assert res2.lost
+    assert recovery.cwnd == 6600
+
+
 def test_recv10_newreno_ignores_non_in_flight_lost_packets() -> None:
     """RECV-10: NewReno.on_packets_lost ignores packets with in_flight=False."""
     cc = NewReno()

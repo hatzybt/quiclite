@@ -186,7 +186,15 @@ class GuiApp:
                     headers[key.strip().lower()] = val.strip()
 
             body_bytes = b""
-            content_len = int(headers.get("content-length", "0") or "0")
+            raw_len = headers.get("content-length", "0") or "0"
+            try:
+                content_len = int(raw_len)
+            except ValueError:
+                await self._send_json(writer, 400, {"error": "invalid Content-Length"})
+                return
+            if content_len < 0:
+                await self._send_json(writer, 400, {"error": "invalid Content-Length"})
+                return
             if content_len > 0:
                 if content_len > 2 * 1024 * 1024:
                     await self._send_json(writer, 400, {"error": "request body too large"})
@@ -327,7 +335,7 @@ class GuiApp:
             return
         if path == "/api/hol/drop":
             stream_idx = body.get("stream")
-            res = self.hol.inject_drop(int(stream_idx) if stream_idx is not None else None)
+            res = await self.hol.inject_drop(int(stream_idx) if stream_idx is not None else None)
             await self._send_json(writer, 200, {**res, "hol": self.hol.snapshot()})
             return
         if path == "/api/hol/config":

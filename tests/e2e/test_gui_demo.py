@@ -207,6 +207,34 @@ def test_hol_stop_does_not_hang_during_active_tcp_stall() -> None:
     asyncio.run(_run())
 
 
+def test_gui_rejects_malformed_content_length() -> None:
+    """AUD-12: non-integer Content-Length returns HTTP 400 instead of HTTP 500."""
+
+    async def _run() -> None:
+        app = GuiApp()
+        _, port = await app.start("127.0.0.1", 0)
+        try:
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            try:
+                raw = (
+                    f"POST /api/mitm/run HTTP/1.1\r\n"
+                    f"Host: 127.0.0.1:{port}\r\n"
+                    f"Content-Length: not-a-number\r\n"
+                    f"Connection: close\r\n\r\n"
+                ).encode("ascii")
+                writer.write(raw)
+                await writer.drain()
+                resp = await asyncio.wait_for(reader.read(), timeout=5.0)
+            finally:
+                writer.close()
+                await writer.wait_closed()
+            assert resp.startswith(b"HTTP/1.1 400 Bad Request")
+        finally:
+            await app.close()
+
+    asyncio.run(_run())
+
+
 def test_demo_cli_help_documents_tui_and_web_gui() -> None:
     """tools/apps/demo.py --help exits 0 and documents both Web GUI and --tui."""
     res = subprocess.run(

@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import asyncio
 import random
+from collections.abc import Callable
 from typing import cast
 
 from tools.sim.link import Filter
 
 Capture = tuple[str, float, bytes]  # (direction, time, datagram)
+DatagramObserver = Callable[[str, bytes, float], bool]
 
 HOST = "127.0.0.1"
 
@@ -41,12 +43,15 @@ class LossyProxy:
         delay: float = 0.0,
         seed: int = 0,
         filter: Filter | None = None,  # noqa: A002 - name required by the task
+        *,
+        on_datagram: DatagramObserver | None = None,
     ) -> None:
         self.upstream = upstream
         self.loss = loss
         self.delay = delay
         self.rng = random.Random(seed)
         self.filter = filter
+        self.on_datagram = on_datagram
         self.capture: list[Capture] = []
         self.client_addr: tuple[str, int] | None = None
         self.transport: asyncio.DatagramTransport | None = None
@@ -84,6 +89,9 @@ class LossyProxy:
                 self.client_addr = addr  # learn the client from its first datagram
             destination = self.upstream
         if destination is None:
+            return
+
+        if self.on_datagram is not None and not self.on_datagram(direction, data, now):
             return
 
         if self.filter is not None:

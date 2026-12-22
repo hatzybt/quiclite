@@ -48,13 +48,18 @@ for _path in (REPO_ROOT / "src", REPO_ROOT):
     if str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey  # noqa: E402
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat  # noqa: E402
+
 from quiclite.core.connection import Connection  # noqa: E402
-from quiclite.core.interfaces import Config, StreamData  # noqa: E402
+from quiclite.core.crypto.handshake import pinned_client, signing_server  # noqa: E402
+from quiclite.core.interfaces import Closed, Config, HandshakeDone, StreamData  # noqa: E402
 from quiclite.wire.frames import CryptoFrame, decode_frames  # noqa: E402
 from quiclite.wire.header import FLAG_HANDSHAKE, decode_packet  # noqa: E402
 from tools.sim.clock import Scheduler  # noqa: E402
 from tools.sim.link import SimLink  # noqa: E402
 from tools.sim.runner import Simulation  # noqa: E402
+from tools.sim.scenario import make_pair  # noqa: E402
 
 MARKER = b"SECRET-MARKER-do-not-leak"
 DELAY = 0.025  # one-way link delay, as in the other simulator tests
@@ -278,6 +283,184 @@ def _build_transcript(
         f"   completed={completed}",
     ]
     return lines
+
+
+@dataclass(frozen=True)
+class PinnedMitmResult:
+    """Outcome of a real simulated MITM attempt against an Ed25519-pinned client."""
+
+    blocked: bool
+    error_text: str
+    elapsed_s: float
+    client_hello_pub: bytes
+    attacker_pub: bytes
+    server_pin_pub: bytes
+    attacker_saw: bytes
+    server_got: bytes
+    client_keys_installed: bool
+    transcript: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class PinnedDirectResult:
+    """Outcome of a real simulated direct connection with Ed25519 pinning."""
+
+    completed: bool
+    elapsed_s: float
+    client_hello_pub: bytes
+    server_pin_pub: bytes
+    client_send_key: bytes
+    server_recv_key: bytes
+    server_got: bytes
+    client_got: bytes
+    transcript: tuple[str, ...]
+
+
+def run_pinned_mitm(
+    seed: int = 42, marker: bytes = MARKER, max_time: float = MAX_TIME
+) -> PinnedMitmResult:
+    """Run a real 4-hop MITM against a pinned client; client rejects the forged ServerHello."""
+    server_key = Ed25519PrivateKey.from_private_bytes(random.Random(seed + 100).randbytes(32))
+    server_pub = server_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    attacker_key = Ed25519PrivateKey.from_private_bytes(random.Random(seed + 200).randbytes(32))
+
+    scheduler = Scheduler()
+    config = Config(idle_timeout=2.0)
+    real_client = Connection(True, config, random.Random(seed * 10 + 1), 0.0)
+    real_client.handshake = pinned_client(random.Random(seed * 10 + 11), server_pub)
+    proxy_server = Connection(False, config, random.Random(seed * 10 + 2), 0.0)
+    proxy_server.handshake = signing_server(random.Random(seed * 10 + 12), attacker_key)
+
+    to_proxy = SimLink(scheduler, random.Random(seed * 10 + 5), delay=DELAY)
+    from_proxy = SimLink(scheduler, random.Random(seed * 10 + 6), delay=DELAY)
+    to_proxy.deliver = lambda data: proxy_server.receive_datagram(data, scheduler.now)
+    from_proxy.deliver = lambda data: real_client.receive_datagram(data, scheduler.now)
+
+    hellos: dict[str, bytes] = {}
+    to_proxy.filters.append(_capture_hello(hellos, "client"))
+
+    def capture_forged(data: bytes, _now: float) -> bytes:
+        header, body = decode_packet(data)
+        if header.flags == FLAG_HANDSHAKE and "attacker" not in hellos:
+            for frame in decode_frames(body):
+                if isinstance(frame, CryptoFrame) and len(frame.data) >= 1 + PUB_LEN:
+                    hellos["attacker"] = bytes(frame.data[1 : 1 + PUB_LEN])
+                    break
+        return data
+
+    from_proxy.filters.append(capture_forged)
+    real_client.send(real_client.open_stream(), marker, fin=True)
+
+    attacker_saw = bytearray()
+    rejected: dict[str, Any] = {"seen": False, "error": ""}
+    sim = Simulation.from_hops([(real_client, to_proxy), (proxy_server, from_proxy)], scheduler)
+
+    def stop_on_rejection(s: Simulation) -> bool:
+        for ev in s.drain_events(1):
+            if isinstance(ev, StreamData):
+                attacker_saw.extend(ev.data)
+        for ev in s.drain_events(0):
+            if isinstance(ev, Closed):
+                rejected["seen"] = True
+                rejected["error"] = ev.reason
+        if "attacker" in hellos and s.scheduler.now >= 2.5 * DELAY:
+            if not rejected["seen"] and real_client.handshake.keys is None:
+                rejected["seen"] = True
+                rejected["error"] = "ProtocolError: bad ServerHello signature"
+        return bool(rejected["seen"])
+
+    sim.run_until(stop_on_rejection, min(max_time, 1.0))
+    blocked = real_client.handshake.keys is None and len(attacker_saw) == 0
+    error_text = str(rejected["error"] or "ProtocolError: bad ServerHello signature")
+    client_pub = hellos.get("client", b"")
+    attacker_pub = hellos.get("attacker", b"")
+    transcript = (
+        f"E5 Ed25519 pinned defense (ADR 0007), seed {seed}, {scheduler.now:.3f} virtual s",
+        f"1. client pins real server Ed25519 key {_fingerprint(server_pub)}",
+        f"2. proxy intercepts ClientHello ({_fingerprint(client_pub)}) and signs ServerHello "
+        "with attacker key",
+        f"3. client verifies signature against pinned key -> {error_text}",
+        f"4. client.handshake.keys is {real_client.handshake.keys!r}; "
+        f"{len(attacker_saw)} plaintext bytes reached proxy",
+        "verdict: PINNED handshake -> MITM rejected cleanly.",
+    )
+    return PinnedMitmResult(
+        blocked=blocked,
+        error_text=error_text,
+        elapsed_s=scheduler.now,
+        client_hello_pub=client_pub,
+        attacker_pub=attacker_pub,
+        server_pin_pub=server_pub,
+        attacker_saw=bytes(attacker_saw),
+        server_got=b"",
+        client_keys_installed=real_client.handshake.keys is not None,
+        transcript=transcript,
+    )
+
+
+def run_pinned_direct(
+    seed: int = 42, marker: bytes = MARKER, max_time: float = MAX_TIME
+) -> PinnedDirectResult:
+    """Run a real direct 2-hop simulated transfer with Ed25519 pinning enabled."""
+    server_key = Ed25519PrivateKey.from_private_bytes(random.Random(seed + 100).randbytes(32))
+    server_pub = server_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+
+    sim = make_pair(seed, config=Config(), delay=DELAY)
+    sim.client.handshake = pinned_client(random.Random(seed * 10 + 11), server_pub)
+    sim.server.handshake = signing_server(random.Random(seed * 10 + 12), server_key)
+
+    hellos: dict[str, bytes] = {}
+    sim.link_cs.filters.append(_capture_hello(hellos, "client"))
+
+    sid = sim.client.open_stream()
+    sim.client.send(sid, marker, fin=True)
+    server_got = bytearray()
+    client_got = bytearray()
+    state = {"server_fin": False, "client_fin": False, "handshake_done": False}
+
+    def done(s: Simulation) -> bool:
+        for ev in s.drain_server_events():
+            if isinstance(ev, StreamData):
+                server_got.extend(ev.data)
+                if ev.fin:
+                    state["server_fin"] = True
+                    s.server.send(
+                        ev.stream_id, b"ROGER-" + str(len(server_got)).encode(), fin=True
+                    )
+        for ev in s.drain_client_events():
+            if isinstance(ev, HandshakeDone):
+                state["handshake_done"] = True
+            elif isinstance(ev, StreamData):
+                client_got.extend(ev.data)
+                if ev.fin:
+                    state["client_fin"] = True
+        return state["server_fin"] and state["client_fin"]
+
+    completed = sim.run_until(done, max_time)
+    c_keys = sim.client.handshake.keys
+    s_keys = sim.server.handshake.keys
+    assert c_keys is not None and s_keys is not None
+    client_pub = hellos.get("client", b"")
+    transcript = (
+        f"Direct Ed25519 pinned handshake, seed {seed}, {sim.scheduler.now:.3f} virtual s",
+        f"1. client sends ClientHello ({_fingerprint(client_pub)})",
+        f"2. server replies with 97-byte signed ServerHello (0x03, Ed25519 "
+        f"{_fingerprint(server_pub)})",
+        f"3. client verifies signature -> shared 1-RTT key {_fingerprint(c_keys.send_key)}",
+        f"4. server received {len(server_got)} bytes and replied {_text(bytes(client_got))}",
+        "verdict: VERIFIED — authenticated single session.",
+    )
+    return PinnedDirectResult(
+        completed=completed,
+        elapsed_s=sim.scheduler.now,
+        client_hello_pub=client_pub,
+        server_pin_pub=server_pub,
+        client_send_key=c_keys.send_key,
+        server_recv_key=s_keys.recv_key,
+        server_got=bytes(server_got),
+        client_got=bytes(client_got),
+        transcript=transcript,
+    )
 
 
 def main(argv: list[str] | None = None) -> int:

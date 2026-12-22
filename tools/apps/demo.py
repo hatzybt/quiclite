@@ -2,45 +2,29 @@
 
 The presentation exhibit from the test catalog: a split view where the left panel is a TLS/TCP
 single connection carrying eight logical streams and the right panel is one QUIC-lite connection
-carrying the same eight streams. Every bar is fed by real delivery events - the QUIC-lite side runs
-the actual ``Connection`` pair inside ``tools.sim``, the TCP side runs the real TLS baseline from
-``tools/tcp_baseline/single_mux.py`` over loopback - so a bar that stops moving is a stream that
-really stopped receiving.
+carrying the same eight streams. Both the Web GUI (default) and the Rich terminal UI (``--tui``)
+drive the same ``tools.gui.engines.hol.HolDemoEngine`` so delivery counters, drop hooks, and TCP
+stall / ``--drop-cmd`` behaviour have a single source of truth.
 
-Press ``d`` and one packet is dropped. QUIC-lite loses it through ``bench.drop_hook.DropHook`` (one
-datagram carrying stream 0), so only stream 0 pauses; TCP cannot be told which stream to lose, so
-the demo runs ``--drop-cmd`` (by default it just prints the iptables line a real run would use),
-which is exactly the asymmetry the slides are about.
-
-Keys (also shown at the bottom of the screen and in ``--help``)::
+Keys (terminal UI, also shown at the bottom of the screen and in ``--help``)::
 
     d   inject one drop on both transports
     q   quit (Ctrl-C also works)
 
 Usage::
 
-    python tools/apps/demo.py --sim                     # rehearsal, no root, no netem
-    sudo python tools/apps/demo.py                     # real run: netem namespaces, iptables drop
-    python tools/apps/demo.py --sim --streams 4 --duration 20
-
-``--sim`` uses the simulator for QUIC-lite and plain loopback TLS for TCP (no emulated RTT, no
-loss): it proves the demo runs, it is not a measurement. Without ``--sim`` the QUIC-lite link is
-still the simulator (the demo needs a virtual clock to stay responsive), so the honest way to say
-it is: the UI is the exhibit, the numbers on the slides come from ``make bench`` and the H1/H2
-plots.
+    python tools/apps/demo.py                           # Web GUI (default, stdlib-only)
+    python tools/apps/demo.py --tui --sim               # Rich terminal UI rehearsal
+    python tools/apps/demo.py --tui --sim --streams 4 --duration 20
 """
 from __future__ import annotations
 
 import argparse
 import asyncio
-import math
 import os
 import select
-import shlex
 import signal
-import subprocess
 import sys
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -57,7 +41,7 @@ for _path in (REPO_ROOT / "src", REPO_ROOT):
         sys.path.insert(0, str(_path))
 
 try:  # the terminal (--tui) view is the only part of the demo that needs the optional
-    # `demo` extra. The Web GUI, `--help` and the stream panels are stdlib-only, so a
+    # `demo` extra. The Web GUI, `--help` and the HoL engine are stdlib-only, so a
     # missing `rich` must not stop them: `pip install -e ".[dev]"` (CI) has no rich.
     from rich.console import Console, Group  # noqa: E402
     from rich.live import Live  # noqa: E402
@@ -72,241 +56,29 @@ except ImportError:  # pragma: no cover - exercised in CI, which installs only [
 else:
     RICH_ERROR = None
 
-from bench.drop_hook import DropHook  # noqa: E402
-from quiclite.core.interfaces import Config, StreamData  # noqa: E402
-from tools.sim.clock import Scheduler  # noqa: E402
-from tools.sim.scenario import make_pair  # noqa: E402
-from tools.tcp_baseline import single_mux  # noqa: E402
+from tools.gui.engines.hol import HolConfig, HolDemoEngine  # noqa: E402
 
 DROP_STREAM = 0  # the stream whose packet H1 drops
-DEFAULT_DROP_CMD = ""  # empty means: print the iptables line instead of running it
+DEFAULT_DROP_CMD = ""  # empty means: use the userspace TCP stall proxy
 REFERENCE = 100  # bar width in "percent" units, so the numbers stay integers
 
 
-@dataclass
-class Counters:
-    """Delivered messages per stream, plus how many were written."""
-
-    sent: dict[int, int] = field(default_factory=dict)
-    delivered: dict[int, int] = field(default_factory=dict)
-
-    def mark_sent(self, stream: int) -> None:
-        self.sent[stream] = self.sent.get(stream, 0) + 1
-
-    def mark_delivered(self, stream: int) -> None:
-        self.delivered[stream] = self.delivered.get(stream, 0) + 1
-
-    def delivered_of(self, stream: int) -> int:
-        return self.delivered.get(stream, 0)
-
-
-class QuicPanel:
-    """The right panel: one QUIC-lite connection, driven by the simulator's virtual clock."""
-
-    def __init__(self, args: argparse.Namespace, scheduler: Scheduler) -> None:
-        self.args = args
-        self.scheduler = scheduler
-        self.counters = Counters()
-        self._delivered_bytes: dict[int, int] = {}
-        # No qlog list is kept: nothing in the demo reads it back, and retaining every
-        # qlog event for the whole run is unbounded memory growth. The drop hook still
-        # receives the events it needs (packet number -> streams) through its own sink.
-        self.streams = [4 * index for index in range(args.streams)]
-        self.ticks = max(1, int(args.duration / (args.interval_ms / 1000)))
-        self.expected_per_stream = self.ticks
-
-        self.hook = DropHook(float("inf"), DROP_STREAM)  # armed by pressing d
-        delay_s = args.rtt_ms / 2000
-        self.sim = make_pair(
-            args.seed,
-            config=Config(),
-            delay=delay_s,
-            rate_bps=args.link_mbit * 1_000_000,
-            symmetric_rate=False,
-            client_qlog=self.hook.sink(),
-            scheduler=scheduler,
-        )
-        self.sim.link_cs.filters.append(self.hook.filter)
-        self.client = self.sim.client
-        self.server = self.sim.server
-
-    def advance(self, virtual_now: float) -> None:
-        """Write every message that is due, then run the simulator up to ``virtual_now``.
-
-        Each tick must step the simulator clock to the next tick boundary: ``_send_tick``
-        only *schedules* the next wakeup, so without stepping, ``scheduler.now`` never
-        changes, this loop never exits, and every pass queues another full round of
-        messages into the send buffer until the process runs out of memory.
-        """
-        interval_s = self.args.interval_ms / 1000
-        while self.scheduler.now + interval_s <= virtual_now:
-            tick_time = math.ceil(self.scheduler.now / interval_s) * interval_s
-            if tick_time > virtual_now:
-                break
-            if self.ticks and int(round(tick_time / interval_s)) >= self.ticks:
-                break  # _send_tick() would refuse this tick and schedule nothing to wake us
-            self._send_tick()
-            self._step_until(tick_time + interval_s)
-        self._step_until(virtual_now)
-        self._drain()
-
-    def _send_tick(self) -> None:
-        payload = bytes(self.args.message_bytes)
-        interval_s = self.args.interval_ms / 1000
-        target = self.scheduler.now
-        tick_index = int(round(target / interval_s))
-        next_tick = (tick_index + 1) * interval_s
-        if self.ticks and tick_index >= self.ticks:
-            return
-        if tick_index < 0:
-            return
-        for stream in self.streams:
-            self.client.send(stream, payload)
-            self.counters.mark_sent(stream)
-        if self.scheduler.peek() is None or self.scheduler.peek() > next_tick:
-            self.scheduler.at(next_tick, lambda: None)  # keep the tick count and the clock in step
-
-    def _step_until(self, virtual_now: float) -> None:
-        self.sim.run_until(lambda sim: sim.scheduler.now >= virtual_now, virtual_now + 5.0)
-
-    def _drain(self) -> None:
-        """Count delivered messages from the simulator's event lists, then clear them."""
-        events = self.sim.drain_server_events()
-        self.sim.drain_client_events()  # the demo never displays client-side events
-        msg_bytes = max(1, int(self.args.message_bytes))
-        for event in events:
-            if isinstance(event, StreamData) and event.data:
-                sid = event.stream_id
-                before = self._delivered_bytes.get(sid, 0)
-                after = before + len(event.data)
-                self._delivered_bytes[sid] = after
-                for _ in range(after // msg_bytes - before // msg_bytes):
-                    self.counters.mark_delivered(sid)
-
-    def inject_drop(self) -> str:
-        """Drop the next packet that carries stream 0 data, from now on."""
-        self.hook.drop_at_s = self.scheduler.now
-        self.hook.dropped_pn = None
-        return f"quic-lite: dropping one datagram of stream {DROP_STREAM} (pn search armed)"
-
-    def drop_report(self) -> str:
-        summary = self.hook.summary()
-        if summary["dropped_pn"] is None:
-            return "quic-lite: no packet dropped yet"
-        return (
-            f"quic-lite: dropped pn {summary['dropped_pn']} at "
-            f"{summary['dropped_at_s']:.3f} s (stream {summary['drop_stream']})"
-        )
-
-    def bars(self) -> Group:
-        return _bars(self.streams, self.counters, self.expected_per_stream)
-
-
-class TcpPanel:
-    """The left panel: the real TLS/TCP baseline with eight logical streams on one connection."""
-
-    def __init__(self, args: argparse.Namespace) -> None:
-        self.args = args
-        self.counters = Counters()
-        self.streams = list(range(args.streams))
-        self.ticks = max(1, int(args.duration / (args.interval_ms / 1000)))
-        self.expected_per_stream = self.ticks
-        self.sent_order: list[int] = []
-        self.status = "starting"
-        self._server: single_mux.TcpServer | None = None
-        self._client: single_mux.TcpMuxClient | None = None
-        self._tasks: list[asyncio.Task[None]] = []
-        self._closed = False
-
-    async def start(self) -> None:
-        self._server = await single_mux.run_server(0)
-        self._client = await single_mux.TcpMuxClient.connect(single_mux.HOST, self._server.port)
-        self._tasks = [
-            asyncio.create_task(self._read_arrivals(self._client)),
-            asyncio.create_task(self._send_loop()),
-        ]
-        self.status = "handshake done (TLS 1.3 over one TCP connection)"
-
-    async def _send_loop(self) -> None:
-        assert self._client is not None
-        interval_s = self.args.interval_ms / 1000
-        payload = bytes(self.args.message_bytes)
-        loop = asyncio.get_running_loop()
-        start = loop.time()
-        for tick in range(self.ticks):
-            delay = start + tick * interval_s - loop.time()
-            if delay > 0:
-                await asyncio.sleep(delay)
-            for stream in self.streams:
-                self._client.write_message(stream, payload)
-                self.sent_order.append(stream)
-                self.counters.mark_sent(stream)
-            await self._client.drain()
-            if DROP_STREAM in self.streams and tick == 0:
-                self.status = "sending 8 streams"
-        self.status = "all messages written"
-
-    async def _read_arrivals(self, client: single_mux.TcpMuxClient) -> None:
-        """Every echo is one delivered message; order is preserved on a single connection."""
-        index = 0
-        while True:
-            try:
-                await client.recv_arrival()
-            except (asyncio.IncompleteReadError, ConnectionError):
-                return
-            if index < len(self.sent_order):
-                self.counters.mark_delivered(self.sent_order[index])
-            index += 1
-
-    def inject_drop(self) -> str:
-        """TCP cannot name a stream, so the drop is a real command (iptables) or a printed line."""
-        command = self.args.drop_cmd or DEFAULT_DROP_CMD
-        if not command:
-            return (
-                "tcp: run iptables drop here (e.g. iptables -A OUTPUT -m statistic "
-                "--mode nth --every 50 -j DROP); pass --drop-cmd to run it"
-            )
-        result = subprocess.run(shlex.split(command), capture_output=True, text=True, check=False)
-        return f"tcp: ran {command!r} (exit {result.returncode})"
-
-    def bars(self) -> Group:
-        return _bars(self.streams, self.counters, self.expected_per_stream)
-
-    async def close(self) -> None:
-        if self._closed:
-            return
-        self._closed = True
-        for task in self._tasks:
-            task.cancel()
-        for task in self._tasks:
-            try:
-                await task
-            except (asyncio.CancelledError, ConnectionError):
-                pass
-        if self._client is not None:
-            await self._client.close(timeout=1.0)
-            self._client = None
-        if self._server is not None:
-            await self._server.close()
-
-
-def _bars(streams: list[int], counters: Counters, expected: int) -> Group:
-    """One labelled progress bar per stream, fed by the counters."""
+def _bars(delivered: list[int], expected: int) -> Group:
+    """One labelled progress bar per stream, fed by HolDemoEngine counters."""
     table = Table.grid(padding=(0, 1))
     table.add_column(justify="right", width=3)
     table.add_column(width=REFERENCE // 2)
     table.add_column(justify="right", width=9)
-    for stream in streams:
-        delivered = counters.delivered_of(stream)
+    for idx, count in enumerate(delivered):
         table.add_row(
-            f"s{len(table.rows)}",
+            f"s{idx}",
             ProgressBar(
                 total=max(expected, 1),
-                completed=min(delivered, expected),
+                completed=min(count, expected),
                 width=REFERENCE // 2,
-                pulse=delivered == 0,
+                pulse=count == 0,
             ),
-            f"{delivered}/{expected}",
+            f"{count}/{expected}",
         )
     return Group(table)
 
@@ -374,17 +146,37 @@ class Keys:
         self.close()
 
 
-def render(args: argparse.Namespace, quic: QuicPanel, tcp: TcpPanel, messages: list[str]) -> Table:
+def _has_root() -> bool:
+    geteuid = getattr(os, "geteuid", None)
+    if geteuid is None:  # Windows has no uid at all
+        return False
+    try:
+        return bool(geteuid() == 0)
+    except OSError:  # pragma: no cover - cannot happen on Linux
+        return False
+
+
+def render(
+    args: argparse.Namespace,
+    snap: dict[str, Any],
+    drop_report: str,
+    messages: list[str],
+) -> Table:
     """The whole screen: two panels, the keys line and the last few events."""
+    expected = int(snap["expected"])
     layout = Table.grid(padding=(0, 1), expand=True)
     layout.add_column(ratio=1)
     layout.add_column(ratio=1)
     layout.add_row(
-        Panel(tcp.bars(), title="[bold]TCP[/] single connection (8 streams)", subtitle=tcp.status),
         Panel(
-            quic.bars(),
-            title="[bold]QUIC-lite[/] one connection (8 streams)",
-            subtitle=quic.drop_report(),
+            _bars(snap["tcp"]["delivered"], expected),
+            title=f"[bold]TCP[/] single connection ({args.streams} streams)",
+            subtitle=str(snap["tcp"]["status"]),
+        ),
+        Panel(
+            _bars(snap["quic"]["delivered"], expected),
+            title=f"[bold]QUIC-lite[/] one connection ({args.streams} streams)",
+            subtitle=drop_report,
         ),
     )
     keys = Text.from_markup(
@@ -402,29 +194,32 @@ def render(args: argparse.Namespace, quic: QuicPanel, tcp: TcpPanel, messages: l
     return layout
 
 
-def _has_root() -> bool:
-    geteuid = getattr(os, "geteuid", None)
-    if geteuid is None:  # Windows has no uid at all
-        return False
-    try:
-        return bool(geteuid() == 0)
-    except OSError:  # pragma: no cover - cannot happen on Linux
-        return False
-
-
-def plain_status(args: argparse.Namespace, quic: QuicPanel, tcp: TcpPanel, elapsed: float) -> str:
+def plain_status(snap: dict[str, Any], elapsed: float) -> str:
     """One line for a recording or a log: the per-stream counts of both transports."""
-    quic_counts = " ".join(str(quic.counters.delivered_of(stream)) for stream in quic.streams)
-    tcp_counts = " ".join(str(tcp.counters.delivered_of(stream)) for stream in tcp.streams)
+    tcp_counts = " ".join(str(c) for c in snap["tcp"]["delivered"])
+    quic_counts = " ".join(str(c) for c in snap["quic"]["delivered"])
     return f"t={elapsed:5.1f}s  tcp[{tcp_counts}]  quic[{quic_counts}]"
 
 
+def _hol_config_from_args(args: argparse.Namespace) -> HolConfig:
+    return HolConfig(
+        streams=args.streams,
+        message_bytes=args.message_bytes,
+        interval_ms=args.interval_ms,
+        duration=args.duration,
+        rtt_ms=args.rtt_ms,
+        link_mbit=args.link_mbit,
+        seed=args.seed,
+        drop_stream=DROP_STREAM,
+        drop_cmd=args.drop_cmd,
+        sim_mode=bool(args.sim or not args.drop_cmd),
+    )
+
+
 async def run(args: argparse.Namespace, console: Console) -> int:
-    """Drive both panels until the duration is over, or until q / Ctrl-C / SIGTERM."""
-    scheduler = Scheduler()
-    quic = QuicPanel(args, scheduler)
-    tcp = TcpPanel(args)
-    await tcp.start()
+    """Drive HolDemoEngine in the terminal until duration ends or q / Ctrl-C / SIGTERM."""
+    engine = HolDemoEngine(_hol_config_from_args(args))
+    await engine.start()
 
     messages = [f"started: {args.streams} streams, {args.duration:g} s"]
     loop = asyncio.get_running_loop()
@@ -434,62 +229,57 @@ async def run(args: argparse.Namespace, console: Console) -> int:
             loop.add_signal_handler(sig, stop.set)
         except (NotImplementedError, RuntimeError):  # pragma: no cover - non-Linux
             pass
-    started = loop.time()
     last_line = 0.0
-    live = Live(render(args, quic, tcp, messages), console=console, refresh_per_second=10)
+    live = Live(
+        render(args, engine.snapshot(), engine.drop_report(), messages),
+        console=console,
+        refresh_per_second=10,
+    )
     with Keys() as keys:
         try:
             # A recording (or `timeout`) is not a terminal: rich would draw nothing at all, so a
             # one-line-per-second text mode keeps the run readable in a log file.
             if console.is_terminal:
                 live.start()
-            while not stop.is_set():
-                elapsed = loop.time() - started
-                if elapsed >= args.duration:
-                    messages.append(f"done after {elapsed:.1f} s")
-                    break
+            while not stop.is_set() and engine.running:
                 key = keys.read()
                 if key == "q":
                     messages.append("quit by key")
                     break
                 if key == "d":
-                    messages.append(quic.inject_drop())
-                    messages.append(tcp.inject_drop())
-                quic.advance(min(elapsed, quic.scheduler.now + 0.1))
+                    res = await engine.inject_drop(DROP_STREAM)
+                    messages.append(str(res["message"]))
+                snap = engine.snapshot()
+                elapsed = float(snap["elapsed"])
                 if console.is_terminal:
-                    live.update(render(args, quic, tcp, messages))
+                    live.update(render(args, snap, engine.drop_report(), messages))
                 elif elapsed - last_line >= 1.0:
                     last_line = elapsed
-                    console.print(
-                        plain_status(args, quic, tcp, elapsed) + "  " + quic.drop_report()
-                    )
-                await asyncio.sleep(0.02)
+                    console.print(plain_status(snap, elapsed) + "  " + engine.drop_report())
+                await asyncio.sleep(0.05)
+            snap = engine.snapshot()
             if not console.is_terminal:
-                console.print(
-                    plain_status(args, quic, tcp, min(loop.time() - started, args.duration))
-                )
+                console.print(plain_status(snap, float(snap["elapsed"])))
         finally:
             if console.is_terminal:
                 live.stop()
-            await tcp.close()
-    _print_summary(console, quic, tcp)
+            await engine.stop()
+    _print_summary(console, engine.snapshot(), engine.drop_report())
     return 0
 
 
-def _print_summary(console: Console, quic: QuicPanel, tcp: TcpPanel) -> None:
+def _print_summary(console: Console, snap: dict[str, Any], drop_report: str) -> None:
     """A last plain-text block, so a recorded demo still shows the numbers."""
     table = Table(title="delivered messages per stream", show_header=True)
     table.add_column("stream")
     table.add_column("TCP", justify="right")
     table.add_column("QUIC-lite", justify="right")
-    for stream in tcp.streams:
-        table.add_row(
-            f"s{tcp.streams.index(stream)}",
-            str(tcp.counters.delivered_of(stream)),
-            str(quic.counters.delivered_of(quic.streams[tcp.streams.index(stream)])),
-        )
+    tcp_del = snap["tcp"]["delivered"]
+    quic_del = snap["quic"]["delivered"]
+    for idx in range(len(tcp_del)):
+        table.add_row(f"s{idx}", str(tcp_del[idx]), str(quic_del[idx]))
     console.print(table)
-    console.print(f"[dim]{quic.drop_report()}[/dim]")
+    console.print(f"[dim]{drop_report}[/dim]")
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -541,7 +331,6 @@ def main(argv: list[str] | None = None) -> int:
         print("--streams must be at least 1", file=sys.stderr)
         return 2
     if not args.tui:
-        from tools.gui.engines import HolConfig
         from tools.gui.server import serve_gui
 
         hol_cfg = HolConfig(

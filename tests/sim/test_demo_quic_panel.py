@@ -1,14 +1,10 @@
-"""Regression tests for the terminal demo's QUIC-lite panel (tools/apps/demo.py).
+"""Regression tests for the shared HoL exhibit engine and terminal demo (tools/apps/demo.py).
 
-``QuicPanel.advance`` once looped forever: its exit condition depended on the simulator
-clock, but a tick only *scheduled* the next wakeup without stepping the clock, so every
-pass queued another round of messages into the send buffer until the process ran out of
-memory. These tests pin the two properties that broke: ``advance`` terminates (the
-``timeout`` marker turns a hang into a failure) and the simulator's per-run event lists
-are drained instead of retained.
-
-Nothing here needs ``rich``: the panels, the keys and ``--help`` are stdlib-only, and
-that is deliberate - CI installs only the ``dev`` extra, which has no ``rich``.
+Pins the properties that once broke in the terminal HoL exhibit:
+- Stepping the QUIC-lite simulation forward in virtual time terminates and obeys the tick bound.
+- Both simulator event lists (client and server) are drained on every step instead of retained.
+- Whole messages (not individual ~1.1 KB packets) are counted.
+- Keys, ``_has_root``, ``--help``, and the Web GUI work without ``rich`` installed.
 """
 from __future__ import annotations
 
@@ -20,47 +16,56 @@ from types import ModuleType, SimpleNamespace
 import pytest
 
 import tools.apps.demo as demo
-from tools.apps.demo import Keys, QuicPanel
-from tools.sim.clock import Scheduler
+from tools.apps.demo import Keys
+from tools.gui.engines.hol import HolConfig, HolDemoEngine
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-def _panel() -> QuicPanel:
-    args = SimpleNamespace(
-        streams=2,
-        duration=2.0,
-        interval_ms=10.0,
-        message_bytes=1024,
-        rtt_ms=10.0,
-        link_mbit=20.0,
-        seed=7,
+def _engine(
+    *,
+    streams: int = 2,
+    duration: float = 2.0,
+    interval_ms: float = 10.0,
+    message_bytes: int = 1024,
+    rtt_ms: float = 10.0,
+) -> HolDemoEngine:
+    return HolDemoEngine(
+        HolConfig(
+            streams=streams,
+            duration=duration,
+            interval_ms=interval_ms,
+            message_bytes=message_bytes,
+            rtt_ms=rtt_ms,
+            link_mbit=20.0,
+            seed=7,
+        )
     )
-    return QuicPanel(args, Scheduler())
 
 
 @pytest.mark.timeout(30)
 def test_advance_terminates_and_delivers() -> None:
-    """Stepping the panel forward in virtual time delivers data and stops on schedule."""
-    panel = _panel()
+    """Stepping HolDemoEngine forward in virtual time delivers data and stops on schedule."""
+    engine = _engine()
     for step in range(1, 21):
-        panel.advance(step * 0.1)  # virtual time 0.1 s .. 2.0 s
+        engine.step_quic_to(step * 0.1)  # virtual time 0.1 s .. 2.0 s
 
-    assert panel.scheduler.now >= 1.9
-    assert panel.counters.delivered_of(panel.streams[0]) > 0
-    # One tick writes at most one message per stream, and there are only `ticks` ticks:
-    # the old infinite loop blew straight past this bound.
-    assert panel.counters.sent.get(panel.streams[0], 0) <= panel.ticks
+    assert engine._scheduler is not None
+    assert engine._scheduler.now >= 1.9
+    assert engine.quic_delivered[0] > 0
+    # One tick writes at most one message per stream, and there are only `expected` ticks.
+    assert engine.quic_sent[0] <= engine.expected
 
 
 @pytest.mark.timeout(30)
 def test_advance_drains_simulator_event_lists() -> None:
-    """Events are counted and discarded, not retained for the whole run."""
-    panel = _panel()
-    panel.advance(0.5)
+    """Events are counted and discarded, not retained for the whole run (AUD-12)."""
+    engine = _engine()
+    engine.step_quic_to(0.5)
 
-    assert panel.sim.client_events == []
-    assert panel.sim.server_events == []
+    assert engine._sim is not None
+    assert engine._sim.client_events == []
+    assert engine._sim.server_events == []
 
 
 # ---------------------------------------------------------------------------
@@ -122,16 +127,10 @@ def test_has_root_is_false_without_geteuid(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 def _run_without_rich(*args: str) -> subprocess.CompletedProcess[str]:
-    """Run ``demo.py`` in a fresh interpreter whose ``rich`` import fails.
-
-    A child process, not a monkeypatch: this checks what CI really sees (``rich`` truly
-    absent, so even ``sys.modules`` tricks would not be enough), including the module's
-    import order and its friendly error message.
-    """
+    """Run ``demo.py`` in a fresh interpreter whose ``rich`` import fails."""
     blocker = (
         "import runpy, sys\n"
         "sys.modules['rich'] = None  # makes `import rich.*` raise ImportError\n"
-        # `python -c <code> <script> <args...>`: argv[0] is '-c', so the script is argv[1].
         "path, *flags = sys.argv[1:]\n"
         "sys.argv = ['demo.py', *flags]\n"
         "runpy.run_path(path, run_name='__main__')\n"
@@ -167,19 +166,10 @@ def test_tui_without_rich_explains_the_missing_extra() -> None:
 @pytest.mark.timeout(30)
 def test_quic_panel_counts_whole_messages_not_packets() -> None:
     """AUD-05: 16 KB messages must not be overcounted once per ~1.1 KB QUIC packet."""
-    args = SimpleNamespace(
-        streams=4,
-        duration=1.0,
-        interval_ms=20.0,
-        message_bytes=16384,
-        rtt_ms=20.0,
-        link_mbit=20.0,
-        seed=7,
-    )
-    panel = QuicPanel(args, Scheduler())
-    panel.advance(0.5)
-    for sid in panel.streams:
-        assert panel.counters.delivered_of(sid) <= panel.counters.sent.get(sid, 0)
+    engine = _engine(streams=4, duration=1.0, interval_ms=20.0, message_bytes=16384, rtt_ms=20.0)
+    engine.step_quic_to(0.5)
+    for idx in range(4):
+        assert engine.quic_delivered[idx] <= engine.quic_sent[idx]
 
 
 def test_demo_run_uses_keys_context_manager() -> None:
@@ -188,4 +178,3 @@ def test_demo_run_uses_keys_context_manager() -> None:
 
     src = inspect.getsource(demo.run)
     assert "with Keys() as keys:" in src
-

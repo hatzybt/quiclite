@@ -470,12 +470,21 @@ async def _child_server_quiclite(plan: dict[str, Any]) -> None:
                 for index in range(before // message_bytes, delivered[sid] // message_bytes):
                     done += 1
                     arrived.append([sid, index, time.perf_counter()])
-        reply = connection.open_stream()
-        connection.send(reply, b"done", fin=True)
-        await asyncio.sleep(0.2)
         _write_json(
             out / f"{plan['cell_id']}-run{plan['run']:02d}-server.json", {"arrived": arrived}
         )
+        reply = connection.open_stream()
+        connection.send(reply, b"done", fin=True)
+        # Wait for the client to receive "done" and close so PTO can retransmit it on lossy links.
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline:
+            remaining = max(0.05, deadline - time.monotonic())
+            try:
+                event = await asyncio.wait_for(connection.recv_event(), remaining)
+            except asyncio.TimeoutError:
+                break
+            if isinstance(event, Closed):
+                break
     finally:
         await connection.close()
         sink.close()
@@ -771,8 +780,33 @@ def meta_header() -> dict[str, Any]:
     }
 
 
+def _load_cached_run(log: Path) -> tuple[list[dict[str, Any]], dict[str, Any]] | None:
+    """Load a previously finished run log for ``--resume``, or return None if incomplete."""
+    if not log.exists():
+        return None
+    try:
+        lines = log.read_text(encoding="utf-8").splitlines()
+        if not lines:
+            return None
+        header = json.loads(lines[0])
+        if not header.get("finished"):
+            return None
+        latencies = [json.loads(line) for line in lines[1:] if line.strip()]
+        if len(latencies) != int(header.get("expected_messages", -1)):
+            return None
+        info = {k: v for k, v in header.items() if k != "cell"}
+        return latencies, info
+    except (OSError, ValueError, KeyError):
+        return None
+
+
 def run_scenario(
-    name: str, out_root: Path, *, sim: bool, runs: int | None = None
+    name: str,
+    out_root: Path,
+    *,
+    sim: bool,
+    runs: int | None = None,
+    resume: bool = False,
 ) -> dict[str, Any]:
     """Run every cell of one scenario and write its logs and summary."""
     scenario = load_scenario(name)
@@ -806,7 +840,12 @@ def run_scenario(
                 }
             )
             continue
-        if not sim and not LOOPBACK:
+        cached = [
+            _load_cached_run(out / "runs" / f"{cell_name}-run{run:02d}.jsonl") if resume else None
+            for run in range(per_cell_runs)
+        ]
+        needs_netem = not sim and not LOOPBACK and any(item is None for item in cached)
+        if needs_netem:
             summary["tc_commands"] = setup_namespaces(
                 cell["rtt_ms"], cell["loss_percent"], scenario["link_mbit"], out
             )
@@ -814,6 +853,12 @@ def run_scenario(
         infos: list[dict[str, Any]] = []
         try:
             for run in range(per_cell_runs):
+                hit = cached[run]
+                if hit is not None:
+                    latencies, info = hit
+                    all_runs.append(latencies)
+                    infos.append(info)
+                    continue
                 seed = scenario["seed_base"] + run
                 if sim:
                     latencies, info = _sim_run(scenario, cell, seed)
@@ -829,7 +874,7 @@ def run_scenario(
                     for row in latencies:
                         handle.write(json.dumps(row) + "\n")
         finally:
-            if not sim and not LOOPBACK:
+            if needs_netem:
                 teardown_namespaces()
 
         measured = all_runs if per_cell_runs < 2 else discard_warmup(all_runs)
@@ -869,6 +914,11 @@ def main(argv: list[str] | None = None) -> int:
         "--loopback",
         action="store_true",
         help="debug the real path on 127.0.0.1 without namespaces (no emulated link)",
+    )
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="reuse finished runs/*.jsonl logs already present under --out",
     )
     parser.add_argument("--timeout", type=float, help="seconds to wait for the peer (default 300)")
     parser.add_argument("--role", choices=("client", "server"), help=argparse.SUPPRESS)
@@ -916,7 +966,7 @@ def main(argv: list[str] | None = None) -> int:
     names = list(SCENARIO_NAMES) if args.all else [args.scenario]
     for name in names:
         assert name is not None
-        summary = run_scenario(name, args.out, sim=args.sim, runs=args.runs)
+        summary = run_scenario(name, args.out, sim=args.sim, runs=args.runs, resume=args.resume)
         print(f"{summary['scenario']}: {len(summary['cells'])} cells -> {args.out / name}")
     return 0
 

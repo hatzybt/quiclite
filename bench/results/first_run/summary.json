@@ -6,24 +6,24 @@
     "rate_mbit": 20,
     "runs": 1
   },
-  "kernel": "7.3.8-1-cachyos",
+  "kernel": "7.3.9-1-cachyos",
   "python": "3.14.10",
-  "commit": "8ef73be478b1027896d5a48fdbd7ba4f3ece7d21",
-  "timestamp": "2026-12-11T03:01:51Z",
+  "commit": "5004d063e0271bb9c7c949c298ffd2180e7d52fb",
+  "timestamp": "2026-12-22T06:22:50Z",
   "tc_commands": [
     "ip netns exec qa tc qdisc add dev veth-qa root netem delay 25.000ms loss 1% rate 20mbit limit 100",
     "ip netns exec qb tc qdisc add dev veth-qb root netem delay 25.000ms loss 1%"
   ],
   "quic": {
     "bytes": 4194304,
-    "elapsed_s": 2.579216,
-    "goodput_mbps": 13.01,
+    "elapsed_s": 14.395854,
+    "goodput_mbps": 2.331,
     "qlog": "bench/results/first_run/quic.qlog"
   },
   "tcp": {
     "bytes": 4194304,
-    "elapsed_s": 1.941006,
-    "goodput_mbps": 17.287,
+    "elapsed_s": 1.986287,
+    "goodput_mbps": 16.893,
     "timings": "bench/results/first_run/tcp_timings.json"
   }
 }

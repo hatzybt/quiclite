@@ -113,3 +113,10 @@ def test_iptables_drop_rule_excludes_syn_and_avoids_continuous_2pct_loss() -> No
     rule = bench_run._iptables_drop_rule(4433)
     assert "!" in rule and "--syn" in rule
     assert rule[rule.index("--every") + 1] == "100000"
+
+
+def test_resume_reuses_finished_jsonl_logs(tmp_path: Path) -> None:
+    """--resume reuses completed runs/*.jsonl files without re-executing them."""
+    first = bench_run.run_scenario("h4", tmp_path, sim=True, runs=1, resume=False)
+    second = bench_run.run_scenario("h4", tmp_path, sim=True, runs=1, resume=True)
+    assert first["cells"][0]["p50_ms"] == second["cells"][0]["p50_ms"]

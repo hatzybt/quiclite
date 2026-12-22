@@ -1,0 +1,243 @@
+{
+  "kernel": "7.3.9-1-cachyos",
+  "python": "3.14.10",
+  "machine": "hatzylaptop",
+  "commit": "5004d063e0271bb9c7c949c298ffd2180e7d52fb",
+  "cpu_affinity": {
+    "client": "2",
+    "server": "3"
+  },
+  "scenario": "H5",
+  "mode": "real",
+  "cells": [
+    {
+      "cell": "H5-quiclite-l0-rtt50-s1",
+      "transport": "quiclite",
+      "loss_percent": 0,
+      "rtt_ms": 50,
+      "streams": 1,
+      "runs": 3,
+      "warmup_discarded": true,
+      "finished": true,
+      "drop": null,
+      "messages": 2,
+      "median_ms": 31933.156,
+      "p25_ms": 31082.594,
+      "p75_ms": 32783.717,
+      "p50_ms": 31933.156,
+      "p95_ms": 33464.166,
+      "p99_ms": 33600.256,
+      "max_ms": 33634.279,
+      "per_stream": {
+        "0": {
+          "p50": 31933.156,
+          "p99": 33600.256
+        }
+      }
+    },
+    {
+      "cell": "H5-quiclite-l1-rtt50-s1",
+      "transport": "quiclite",
+      "loss_percent": 1,
+      "rtt_ms": 50,
+      "streams": 1,
+      "runs": 3,
+      "warmup_discarded": true,
+      "finished": true,
+      "drop": null,
+      "messages": 2,
+      "median_ms": 200032.554,
+      "p25_ms": 197405.212,
+      "p75_ms": 202659.895,
+      "p50_ms": 200032.554,
+      "p95_ms": 204761.768,
+      "p99_ms": 205182.142,
+      "max_ms": 205287.236,
+      "per_stream": {
+        "0": {
+          "p50": 200032.554,
+          "p99": 205182.142
+        }
+      }
+    },
+    {
+      "cell": "H5-quiclite-l2-rtt50-s1",
+      "transport": "quiclite",
+      "loss_percent": 2,
+      "rtt_ms": 50,
+      "streams": 1,
+      "runs": 3,
+      "warmup_discarded": true,
+      "finished": true,
+      "drop": null,
+      "messages": 2,
+      "median_ms": 283018.344,
+      "p25_ms": 278103.419,
+      "p75_ms": 287933.268,
+      "p50_ms": 283018.344,
+      "p95_ms": 291865.208,
+      "p99_ms": 292651.596,
+      "max_ms": 292848.193,
+      "per_stream": {
+        "0": {
+          "p50": 283018.344,
+          "p99": 292651.596
+        }
+      }
+    },
+    {
+      "cell": "H5-tcp_single-l0-rtt50-s1-ccreno",
+      "transport": "tcp_single",
+      "loss_percent": 0,
+      "rtt_ms": 50,
+      "streams": 1,
+      "runs": 3,
+      "warmup_discarded": true,
+      "finished": true,
+      "drop": null,
+      "messages": 2,
+      "median_ms": 21684.67,
+      "p25_ms": 21580.555,
+      "p75_ms": 21788.784,
+      "p50_ms": 21684.67,
+      "p95_ms": 21872.076,
+      "p99_ms": 21888.734,
+      "max_ms": 21892.899,
+      "per_stream": {
+        "0": {
+          "p50": 21684.67,
+          "p99": 21888.734
+        }
+      }
+    },
+    {
+      "cell": "H5-tcp_single-l1-rtt50-s1-ccreno",
+      "transport": "tcp_single",
+      "loss_percent": 1,
+      "rtt_ms": 50,
+      "streams": 1,
+      "runs": 3,
+      "warmup_discarded": true,
+      "finished": true,
+      "drop": null,
+      "messages": 2,
+      "median_ms": 106477.239,
+      "p25_ms": 106460.97,
+      "p75_ms": 106493.508,
+      "p50_ms": 106477.239,
+      "p95_ms": 106506.524,
+      "p99_ms": 106509.127,
+      "max_ms": 106509.778,
+      "per_stream": {
+        "0": {
+          "p50": 106477.239,
+          "p99": 106509.127
+        }
+      }
+    },
+    {
+      "cell": "H5-tcp_single-l2-rtt50-s1-ccreno",
+      "transport": "tcp_single",
+      "loss_percent": 2,
+      "rtt_ms": 50,
+      "streams": 1,
+      "runs": 3,
+      "warmup_discarded": true,
+      "finished": true,
+      "drop": null,
+      "messages": 2,
+      "median_ms": 22092.116,
+      "p25_ms": 22051.75,
+      "p75_ms": 22132.482,
+      "p50_ms": 22092.116,
+      "p95_ms": 22164.774,
+      "p99_ms": 22171.233,
+      "max_ms": 22172.847,
+      "per_stream": {
+        "0": {
+          "p50": 22092.116,
+          "p99": 22171.233
+        }
+      }
+    },
+    {
+      "cell": "H5-tcp_single-l0-rtt50-s1-cccubic",
+      "transport": "tcp_single",
+      "loss_percent": 0,
+      "rtt_ms": 50,
+      "streams": 1,
+      "runs": 3,
+      "warmup_discarded": true,
+      "finished": true,
+      "drop": null,
+      "messages": 2,
+      "median_ms": 21302.642,
+      "p25_ms": 21302.233,
+      "p75_ms": 21303.051,
+      "p50_ms": 21302.642,
+      "p95_ms": 21303.378,
+      "p99_ms": 21303.444,
+      "max_ms": 21303.46,
+      "per_stream": {
+        "0": {
+          "p50": 21302.642,
+          "p99": 21303.444
+        }
+      }
+    },
+    {
+      "cell": "H5-tcp_single-l1-rtt50-s1-cccubic",
+      "transport": "tcp_single",
+      "loss_percent": 1,
+      "rtt_ms": 50,
+      "streams": 1,
+      "runs": 3,
+      "warmup_discarded": true,
+      "finished": true,
+      "drop": null,
+      "messages": 2,
+      "median_ms": 119295.17,
+      "p25_ms": 117129.909,
+      "p75_ms": 121460.431,
+      "p50_ms": 119295.17,
+      "p95_ms": 123192.64,
+      "p99_ms": 123539.082,
+      "max_ms": 123625.692,
+      "per_stream": {
+        "0": {
+          "p50": 119295.17,
+          "p99": 123539.082
+        }
+      }
+    },
+    {
+      "cell": "H5-tcp_single-l2-rtt50-s1-cccubic",
+      "transport": "tcp_single",
+      "loss_percent": 2,
+      "rtt_ms": 50,
+      "streams": 1,
+      "runs": 3,
+      "warmup_discarded": true,
+      "finished": true,
+      "drop": null,
+      "messages": 2,
+      "median_ms": 22131.528,
+      "p25_ms": 22122.67,
+      "p75_ms": 22140.386,
+      "p50_ms": 22131.528,
+      "p95_ms": 22147.473,
+      "p99_ms": 22148.89,
+      "max_ms": 22149.244,
+      "per_stream": {
+        "0": {
+          "p50": 22131.528,
+          "p99": 22148.89
+        }
+      }
+    }
+  ],
+  "tc_commands": [
+    "ip netns exec qa tc qdisc add dev veth-qa root netem delay 25.000ms loss 2% rate 20mbit limit 100",
+    "ip netns exec qb tc qdisc add dev veth-qb root netem delay 25.000ms loss 2%"
+  ]
+}

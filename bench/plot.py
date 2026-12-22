@@ -127,14 +127,14 @@ def cells_of(meta: dict[str, Any], transport: str, **filters: Any) -> list[dict[
     ]
 
 
-def _new_figure(width: float, height: float) -> tuple[Any, Any]:
-    """Import matplotlib lazily (Agg) and give back (figure, axes factory)."""
+def _new_figure(width: float, height: float, nrows: int = 1) -> tuple[Any, Any]:
+    """Import matplotlib lazily (Agg) and give back (figure, axes)."""
     import matplotlib
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    return plt.subplots(figsize=(width, height))
+    return plt.subplots(nrows=nrows, figsize=(width, height))
 
 
 def _save(figure: Any, path: Path) -> Path:
@@ -179,7 +179,7 @@ def plot_h1_timeline(results_root: Path, out: Path, scenarios_dir: Path) -> Path
     if not transports:
         return None
     interval_s = scenario_interval(scenarios_dir, "H1")
-    figure, axes = _new_figure(12, 4.4 * len(transports))
+    figure, axes = _new_figure(12, 4.4 * len(transports), nrows=len(transports))
     if len(transports) == 1:
         axes = [axes]
     for axis, transport in zip(axes, transports, strict=True):

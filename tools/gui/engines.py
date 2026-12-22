@@ -282,7 +282,7 @@ class HolDemoEngine:
         # TCP loopback TLS state
         self._tcp_server: single_mux.TcpServer | None = None
         self._tcp_proxy: _TcpStallProxy | None = None
-        self._tcp_writer: asyncio.StreamWriter | None = None
+        self._tcp_client: single_mux.TcpMuxClient | None = None
         self._tcp_tasks: list[asyncio.Task[Any]] = []
         self._tcp_sent_order: deque[tuple[int, float]] = deque()
         self._tcp_next_tick: int = 0
@@ -350,15 +350,12 @@ class HolDemoEngine:
         if not self.config.drop_cmd:
             self._tcp_proxy = _TcpStallProxy(single_mux.HOST, self._tcp_server.port, delay_s)
             target_port = await self._tcp_proxy.start()
-        reader, writer = await asyncio.open_connection(
-            single_mux.HOST, target_port, ssl=single_mux.client_ssl_context()
-        )
-        self._tcp_writer = writer
+        self._tcp_client = await single_mux.TcpMuxClient.connect(single_mux.HOST, target_port)
         self._tcp_sent_order.clear()
         self._tcp_next_tick = 0
         self._tcp_status = "TLS 1.3 active"
         self._tcp_tasks = [
-            asyncio.create_task(self._tcp_read_loop(reader)),
+            asyncio.create_task(self._tcp_read_loop(self._tcp_client)),
         ]
 
     async def _close_tcp(self) -> None:
@@ -367,25 +364,21 @@ class HolDemoEngine:
             task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
-        # Clear references up front so a re-entrant stop() cannot wait on the same
-        # TLS writer twice. Close the stall proxy before waiting on the client TLS
-        # writer: otherwise an active proxy stall blocks Python 3.10 SSL shutdown
-        # inside writer.wait_closed() forever (no ssl_shutdown_timeout before 3.11).
-        writer, self._tcp_writer = self._tcp_writer, None
+        client, self._tcp_client = self._tcp_client, None
         proxy, self._tcp_proxy = self._tcp_proxy, None
         server, self._tcp_server = self._tcp_server, None
         if proxy is not None:
             await proxy.close()
-        if writer is not None:
-            await _close_writer(writer)
+        if client is not None:
+            await client.close()
         if server is not None:
             await server.close()
         self._tcp_status = "stopped"
 
-    async def _tcp_read_loop(self, reader: asyncio.StreamReader) -> None:
+    async def _tcp_read_loop(self, client: single_mux.TcpMuxClient) -> None:
         while True:
             try:
-                await reader.readexactly(single_mux.ARRIVAL.size)
+                await client.recv_arrival()
             except (asyncio.IncompleteReadError, ConnectionError, asyncio.CancelledError):
                 return
             if not self._tcp_sent_order:
@@ -528,7 +521,7 @@ class HolDemoEngine:
                     self._send_quic_tick(payload, self._quic_next_tick * interval_s)
                     self._quic_next_tick += 1
 
-                if self._tcp_writer is not None and not self._tcp_writer.is_closing():
+                if self._tcp_client is not None and not self._tcp_client.is_closing:
                     wrote = False
                     while (
                         self._tcp_next_tick < self.expected
@@ -536,16 +529,14 @@ class HolDemoEngine:
                     ):
                         t_write = self.elapsed
                         for idx in range(self.config.streams):
-                            self._tcp_writer.write(
-                                single_mux.MESSAGE_HEADER.pack(idx, len(payload)) + payload
-                            )
+                            self._tcp_client.write_message(idx, payload)
                             self._tcp_sent_order.append((idx, t_write))
                             self.tcp_sent[idx] += 1
                         self._tcp_next_tick += 1
                         wrote = True
                     if wrote:
                         try:
-                            await self._tcp_writer.drain()
+                            await self._tcp_client.drain()
                         except ConnectionError:
                             self._tcp_status = "closed"
 

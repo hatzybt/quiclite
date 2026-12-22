@@ -297,7 +297,7 @@ async def _child_client_quiclite(plan: dict[str, Any], port: int) -> None:
     from quiclite.core.interfaces import Closed
     from quiclite.io.api import connect
     from tools.qlog_sink import QlogFile
-    from tools.tcp_baseline.single_mux import iter_tick_schedule
+    from tools.schedule import iter_tick_schedule
 
     scenario, cell = plan["scenario"], plan["cell"]
     out = Path(plan["out"])
@@ -349,7 +349,7 @@ async def _child_client_quiclite(plan: dict[str, Any], port: int) -> None:
 
 async def _child_client_tcp(plan: dict[str, Any], port: int) -> None:
     """TCP-over-TLS client side (``tcp_single`` or ``tcp_parallel``) of one real run."""
-    from tools.tcp_baseline import parallel, single_mux
+    from tools.tcp_baseline import single_mux
 
     scenario, cell = plan["scenario"], plan["cell"]
     out = Path(plan["out"])
@@ -357,8 +357,7 @@ async def _child_client_tcp(plan: dict[str, Any], port: int) -> None:
     total = scenario["messages_per_stream"]
     duration = max(interval, total * interval)
     include_handshake = scenario.get("id") == "H4" or bool(scenario.get("include_handshake"))
-    runner = parallel if cell["transport"] == "tcp_parallel" else single_mux
-    records = await runner.run_client(
+    records = await single_mux.run_client(
         port,
         streams=cell["streams"],
         message_size=scenario["message_bytes"],
@@ -368,6 +367,7 @@ async def _child_client_tcp(plan: dict[str, Any], port: int) -> None:
         messages_per_stream=total,
         tcp_congestion=cell.get("tcp_congestion"),
         include_handshake=include_handshake,
+        parallel=cell["transport"] == "tcp_parallel",
     )
     t0 = min((t_write for _, t_write, _ in records), default=0.0)
     counts: dict[int, int] = {}

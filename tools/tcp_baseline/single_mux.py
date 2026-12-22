@@ -1,24 +1,35 @@
-"""TLS-over-TCP baseline with many logical streams on ONE connection (owner E).
+"""TLS-over-TCP baseline with single-connection mux and parallel-connection modes (owner E).
 
 Wire format per message: ``stream_id (u32) + length (u32) + payload``. The
 server records the arrival time in ``server.log`` and echoes that timestamp back
-to the client, so the client can return exactly when the receiver saw the
-message.
+to the client, so callers can measure message delivery latency without knowing
+the wire framing or Python 3.10 SSL shutdown quirks.
 """
 from __future__ import annotations
 
 import asyncio
+import shutil
 import socket
 import ssl
 import struct
+import tempfile
 import time
-from collections.abc import AsyncIterator
 
+from tools.schedule import iter_tick_schedule
 from tools.tcp_baseline.certs import make_cert
 
 HOST = "127.0.0.1"
 MESSAGE_HEADER = struct.Struct("!II")
 ARRIVAL = struct.Struct("!d")
+
+
+async def close_stream_writer(writer: asyncio.StreamWriter, *, timeout: float = 1.0) -> None:
+    """Close a StreamWriter without hanging on Python 3.10 SSLProtocol shutdown."""
+    writer.close()
+    try:
+        await asyncio.wait_for(writer.wait_closed(), timeout=timeout)
+    except (asyncio.TimeoutError, ConnectionError, OSError):
+        writer.transport.abort()
 
 
 def _set_tcp_congestion(writer: asyncio.StreamWriter, algorithm: str | None) -> None:
@@ -39,12 +50,61 @@ def client_ssl_context() -> ssl.SSLContext:
     return context
 
 
-class TcpServer:
-    """A TLS echo server that logs each message's arrival timestamp."""
+class TcpMuxClient:
+    """Stateful framed TLS client hiding wire headers, arrival decoding, and safe close."""
 
-    def __init__(self) -> None:
+    def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        self._reader = reader
+        self._writer = writer
+
+    @classmethod
+    async def connect(
+        cls,
+        host: str,
+        port: int,
+        *,
+        tcp_congestion: str | None = None,
+    ) -> TcpMuxClient:
+        """Open a TLS connection to ``(host, port)`` and return a framed client."""
+        reader, writer = await asyncio.open_connection(host, port, ssl=client_ssl_context())
+        _set_tcp_congestion(writer, tcp_congestion)
+        return cls(reader, writer)
+
+    @property
+    def is_closing(self) -> bool:
+        """True once the underlying writer has started closing."""
+        return self._writer.is_closing()
+
+    def write_message(self, stream_id: int, payload: bytes) -> None:
+        """Buffer one framed message without flushing yet."""
+        self._writer.write(MESSAGE_HEADER.pack(stream_id, len(payload)) + payload)
+
+    async def drain(self) -> None:
+        """Flush buffered messages to the TLS socket."""
+        await self._writer.drain()
+
+    async def send_message(self, stream_id: int, payload: bytes) -> None:
+        """Write and flush one framed message."""
+        self.write_message(stream_id, payload)
+        await self.drain()
+
+    async def recv_arrival(self) -> float:
+        """Read the next echoed server arrival timestamp (perf_counter seconds)."""
+        data = await self._reader.readexactly(ARRIVAL.size)
+        return float(ARRIVAL.unpack(data)[0])
+
+    async def close(self, *, timeout: float = 0.5) -> None:
+        """Safely close the TLS connection without hanging on Python 3.10."""
+        await close_stream_writer(self._writer, timeout=timeout)
+
+
+class TcpServer:
+    """A TLS echo server that logs each message's arrival timestamp and cleans up its certs."""
+
+    def __init__(self, cert_dir: str | None = None) -> None:
         self.log: list[tuple[int, float]] = []
         self._server: asyncio.AbstractServer | None = None
+        self._cert_dir = cert_dir
         self.port = 0
 
     async def _handle(
@@ -62,57 +122,49 @@ class TcpServer:
         except (asyncio.IncompleteReadError, ConnectionError):
             pass
         finally:
-            writer.close()
-            try:
-                await asyncio.wait_for(writer.wait_closed(), timeout=1.0)
-            except (asyncio.TimeoutError, ConnectionError, OSError):
-                writer.transport.abort()
+            await close_stream_writer(writer, timeout=1.0)
 
     async def close(self) -> None:
-        assert self._server is not None
-        self._server.close()
-        try:
-            await asyncio.wait_for(self._server.wait_closed(), timeout=1.0)
-        except asyncio.TimeoutError:
-            pass
+        """Stop listening and delete any temporary certificate directory."""
+        if self._server is not None:
+            self._server.close()
+            try:
+                await asyncio.wait_for(self._server.wait_closed(), timeout=1.0)
+            except asyncio.TimeoutError:
+                pass
+        if self._cert_dir is not None:
+            shutil.rmtree(self._cert_dir, ignore_errors=True)
+            self._cert_dir = None
 
 
-async def run_server(port: int, *, host: str | None = None) -> TcpServer:
-    """Start a TLS echo server on ``host`` (default HOST) and return it (port 0 picks free)."""
-    cert_path, key_path = make_cert()
+async def run_server(port: int, *, host: str = HOST) -> TcpServer:
+    """Start a TLS echo server on ``host`` and return it (port 0 picks a free port)."""
+    cert_dir = tempfile.mkdtemp(prefix="quiclite-tls-")
+    cert_path, key_path = make_cert(cert_dir)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(cert_path, key_path)
 
-    server = TcpServer()
-    bind_host = HOST if host is None else host
-    server._server = await asyncio.start_server(server._handle, bind_host, port, ssl=context)
+    server = TcpServer(cert_dir=cert_dir)
+    try:
+        server._server = await asyncio.start_server(server._handle, host, port, ssl=context)
+    except BaseException:
+        shutil.rmtree(cert_dir, ignore_errors=True)
+        raise
     sock = server._server.sockets[0]
     server.port = int(sock.getsockname()[1])
     return server
 
 
-async def _read_arrivals(reader: asyncio.StreamReader, arrivals: list[float]) -> None:
+async def _read_arrivals(client: TcpMuxClient, arrivals: list[float]) -> None:
     while True:
         try:
-            data = await reader.readexactly(ARRIVAL.size)
+            arrivals.append(await client.recv_arrival())
         except (asyncio.IncompleteReadError, ConnectionError):
             return
-        arrivals.append(ARRIVAL.unpack(data)[0])
-
-
-async def iter_tick_schedule(steps: int, interval: float) -> AsyncIterator[int]:
-    """Yield tick indices 0..steps-1 paced to ``start + tick * interval``."""
-    start = time.perf_counter()
-    for tick in range(steps):
-        if interval > 0:
-            delay = start + tick * interval - time.perf_counter()
-            if delay > 0:
-                await asyncio.sleep(delay)
-        yield tick
 
 
 async def _send_schedule(
-    writer: asyncio.StreamWriter,
+    client: TcpMuxClient,
     sent: list[tuple[int, float]],
     stream_ids: list[int],
     message_size: int,
@@ -137,9 +189,9 @@ async def _send_schedule(
                 if (first_tick_start is not None and tick == 0)
                 else time.perf_counter()
             )
-            writer.write(MESSAGE_HEADER.pack(stream_id, message_size) + payload)
+            client.write_message(stream_id, payload)
             sent.append((stream_id, t_write))
-        await writer.drain()
+        await client.drain()
 
 
 async def _run_client_on_connection(
@@ -149,23 +201,19 @@ async def _run_client_on_connection(
     interval: float,
     duration: float,
     *,
-    host: str | None = None,
+    host: str = HOST,
     messages_per_stream: int | None = None,
     tcp_congestion: str | None = None,
     include_handshake: bool = False,
 ) -> list[tuple[int, float, float]]:
-    connect_host = HOST if host is None else host
     t_connect_start = time.perf_counter() if include_handshake else None
-    reader, writer = await asyncio.open_connection(
-        connect_host, port, ssl=client_ssl_context()
-    )
-    _set_tcp_congestion(writer, tcp_congestion)
+    client = await TcpMuxClient.connect(host, port, tcp_congestion=tcp_congestion)
     sent: list[tuple[int, float]] = []
     arrivals: list[float] = []
-    reader_task = asyncio.create_task(_read_arrivals(reader, arrivals))
+    reader_task = asyncio.create_task(_read_arrivals(client, arrivals))
     try:
         await _send_schedule(
-            writer,
+            client,
             sent,
             stream_ids,
             message_size,
@@ -189,11 +237,7 @@ async def _run_client_on_connection(
         ]
     finally:
         reader_task.cancel()
-        writer.close()
-        try:
-            await asyncio.wait_for(writer.wait_closed(), timeout=1.0)
-        except (asyncio.TimeoutError, ConnectionError, OSError):
-            writer.transport.abort()
+        await client.close(timeout=1.0)
 
 
 async def run_client(
@@ -203,12 +247,31 @@ async def run_client(
     interval: float,
     duration: float,
     *,
-    host: str | None = None,
+    host: str = HOST,
     messages_per_stream: int | None = None,
     tcp_congestion: str | None = None,
     include_handshake: bool = False,
+    parallel: bool = False,
 ) -> list[tuple[int, float, float]]:
-    """Write messages over ONE TLS connection and return (stream, write, deliver)."""
+    """Run a TLS workload over one multiplexed connection or N parallel connections."""
+    if parallel:
+        results = await asyncio.gather(
+            *[
+                _run_client_on_connection(
+                    port,
+                    [stream_id],
+                    message_size,
+                    interval,
+                    duration,
+                    host=host,
+                    messages_per_stream=messages_per_stream,
+                    tcp_congestion=tcp_congestion,
+                    include_handshake=include_handshake,
+                )
+                for stream_id in range(streams)
+            ]
+        )
+        return [record for stream_result in results for record in stream_result]
     return await _run_client_on_connection(
         port,
         list(range(streams)),

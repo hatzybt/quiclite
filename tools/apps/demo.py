@@ -214,22 +214,21 @@ class TcpPanel:
         self.sent_order: list[int] = []
         self.status = "starting"
         self._server: single_mux.TcpServer | None = None
+        self._client: single_mux.TcpMuxClient | None = None
         self._tasks: list[asyncio.Task[None]] = []
         self._closed = False
 
     async def start(self) -> None:
         self._server = await single_mux.run_server(0)
-        reader, writer = await asyncio.open_connection(
-            single_mux.HOST, self._server.port, ssl=single_mux.client_ssl_context()
-        )
-        self._writer = writer
+        self._client = await single_mux.TcpMuxClient.connect(single_mux.HOST, self._server.port)
         self._tasks = [
-            asyncio.create_task(self._read_arrivals(reader)),
+            asyncio.create_task(self._read_arrivals(self._client)),
             asyncio.create_task(self._send_loop()),
         ]
         self.status = "handshake done (TLS 1.3 over one TCP connection)"
 
     async def _send_loop(self) -> None:
+        assert self._client is not None
         interval_s = self.args.interval_ms / 1000
         payload = bytes(self.args.message_bytes)
         loop = asyncio.get_running_loop()
@@ -239,20 +238,20 @@ class TcpPanel:
             if delay > 0:
                 await asyncio.sleep(delay)
             for stream in self.streams:
-                self._writer.write(single_mux.MESSAGE_HEADER.pack(stream, len(payload)) + payload)
+                self._client.write_message(stream, payload)
                 self.sent_order.append(stream)
                 self.counters.mark_sent(stream)
-            await self._writer.drain()
+            await self._client.drain()
             if DROP_STREAM in self.streams and tick == 0:
                 self.status = "sending 8 streams"
         self.status = "all messages written"
 
-    async def _read_arrivals(self, reader: asyncio.StreamReader) -> None:
+    async def _read_arrivals(self, client: single_mux.TcpMuxClient) -> None:
         """Every echo is one delivered message; order is preserved on a single connection."""
         index = 0
         while True:
             try:
-                await reader.readexactly(single_mux.ARRIVAL.size)
+                await client.recv_arrival()
             except (asyncio.IncompleteReadError, ConnectionError):
                 return
             if index < len(self.sent_order):
@@ -284,14 +283,9 @@ class TcpPanel:
                 await task
             except (asyncio.CancelledError, ConnectionError):
                 pass
-        try:
-            self._writer.close()
-            await asyncio.wait_for(self._writer.wait_closed(), timeout=1.0)
-        except (AttributeError, asyncio.TimeoutError, ConnectionError, OSError):
-            # wait_closed() can raise ssl.SSLError or hang on Python 3.10 SSL shutdown
-            # (no ssl_shutdown_timeout before 3.11); abort so shutdown never stalls.
-            if hasattr(self, "_writer"):
-                self._writer.transport.abort()
+        if self._client is not None:
+            await self._client.close(timeout=1.0)
+            self._client = None
         if self._server is not None:
             await self._server.close()
 

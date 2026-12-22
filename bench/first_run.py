@@ -149,8 +149,7 @@ async def _quic_client() -> None:
 
 
 async def _tcp_server() -> None:
-    single_mux.HOST = SERVER_IP
-    server = await single_mux.run_server(TCP_PORT)
+    server = await single_mux.run_server(TCP_PORT, host=SERVER_IP)
     _write_json(RESULTS / "tcp_server_ready.json", {"port": server.port})
     try:
         await asyncio.sleep(TRANSFER_TIMEOUT)
@@ -159,13 +158,13 @@ async def _tcp_server() -> None:
 
 
 async def _tcp_client() -> None:
-    single_mux.HOST = SERVER_IP
     timings = await single_mux.run_client(
         TCP_PORT,
         streams=1,
         message_size=TCP_MESSAGE,
         interval=TCP_INTERVAL,
         duration=TCP_DURATION,
+        host=SERVER_IP,
     )
     _write_json(TCP_TIMINGS_JSON, timings)
 

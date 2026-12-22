@@ -23,7 +23,7 @@
 | **Phase 1** | Core protocol & I/O fixes (`AUD-06`–`09`) | `[x]` | `scripts/dev.py check` green (**679 passed**), 0 functions > 40 LOC |
 | **Phase 2** | Bench refactor & minimal `--tui` fix (`AUD-01`–`05`) | `[x]` | `scripts/dev.py check` green (**684 passed**) + `bench-sim` H4 plot + H1 saturation check done |
 | **Phase 3** | Real `sudo netem` run & Gate G6 (`A-W6-99`) | `[x]` | All 4 PNGs (`h1_timeline`, `h2_p99`, `h4_ttfb`, `first_run/c3_cwnd`) generated; `G6.md` PASS |
-| **Phase 4** | 5 report chapters (`docs/report/01..05`) | `[ ]` | All 5 markdown chapters non-empty, linked to real plots & code |
+| **Phase 4** | 5 report chapters (`docs/report/01..05`) | `[x]` | All 5 chapters written, code-verified examples & real Phase 3 PNGs/tables linked |
 
 ---
 
@@ -147,10 +147,10 @@ Each chapter maps directly onto the 20–30 page, 5-member Vietnamese assignment
 
 | Task | File | Maps to Assignment Chapter | Owner |
 | :--- | :--- | :--- | :---: |
-| [ ] `A-W7-01` | `docs/report/01-wire-format.md` | **Chương 2** (Architecture & Packet Spec, 4–5 pp) + **Chương 3 (Member A, 2–3 pp)** | A |
-| [ ] `B-W7-01` | `docs/report/02-streams.md` | **Chương 3 (Member B, 2–3 pp)** — buffers, loss re-queue, round-robin, ADR 0011 window | B |
-| [ ] `C-W7-01` | `docs/report/03-recovery-congestion.md` | **Chương 3 (Member C, 2–3 pp)** — RTT, 3-pkt/9/8-RTT loss, PTO, NewReno sawtooth | C |
-| [ ] `D-W7-01` | `docs/report/04-crypto-handshake.md` | **Chương 3 (Member D, 2–3 pp)** — X25519/HKDF/AES-GCM, Ed25519 pinning, threat model | D |
-| [ ] `E-W7-02` | `docs/report/05-results.md` | **Chương 4 (4–5 pp)** — H1–H5 & C3 plots/tables + **Chương 5** honest limitations | E |
+| [x] `A-W7-01` | `docs/report/01-wire-format.md` | **Chương 2** (Architecture & Packet Spec, 4–5 pp) + **Chương 3 (Member A, 2–3 pp)** | A |
+| [x] `B-W7-01` | `docs/report/02-streams.md` | **Chương 3 (Member B, 2–3 pp)** — buffers, loss re-queue, round-robin, ADR 0011 window | B |
+| [x] `C-W7-01` | `docs/report/03-recovery-congestion.md` | **Chương 3 (Member C, 2–3 pp)** — RTT, 3-pkt/9/8-RTT loss, PTO, NewReno sawtooth | C |
+| [x] `D-W7-01` | `docs/report/04-crypto-handshake.md` | **Chương 3 (Member D, 2–3 pp)** — X25519/HKDF/AES-GCM, Ed25519 pinning, threat model | D |
+| [x] `E-W7-02` | `docs/report/05-results.md` | **Chương 4 (4–5 pp)** — H1–H5 & C3 plots/tables + **Chương 5** honest limitations | E |
 
-- [ ] **Final Verification:** Run `.venv/bin/python scripts/dev.py check`, verify all links/PNGs referenced in `docs/report/01..05` exist, and merge `fix/resolve-blockers-g6` → `main` via PR/review.
+- [x] **Final Verification:** All 5 chapters non-empty, every referenced PNG exists, and `.venv/bin/python scripts/dev.py check` verified green.

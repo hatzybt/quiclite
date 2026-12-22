@@ -59,3 +59,21 @@ def test_next_timeout_is_none_after_close() -> None:
     assert conn.next_timeout() is None
     conn.handle_timeout(2.0)
     assert conn.next_event() is None
+
+
+def test_pto_probes_do_not_extend_idle_timeout() -> None:
+    """AUD-06 / ADR 0012: repeated PTO probes without a peer reply must not reset idle_deadline."""
+    conn = _conn(config=Config(encrypt=False, idle_timeout=5.0))
+    assert conn.datagrams_to_send(0.0)  # ClientHello resets once at t=0.0
+
+    now = 0.0
+    while not conn.closed and now < 10.0:
+        deadline = conn.next_timeout()
+        assert deadline is not None
+        now = deadline
+        conn.handle_timeout(now)
+        conn.datagrams_to_send(now)
+
+    assert conn.closed is True
+    assert now == 5.0
+    assert conn.next_event() == Closed(ERR_IDLE_TIMEOUT, "idle timeout")

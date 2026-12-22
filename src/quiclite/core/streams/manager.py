@@ -36,6 +36,8 @@ class StreamManager:
         self.is_client = is_client
         self.config = config
         self._streams: dict[int, _StreamState] = {}
+        # Final sizes of evicted receive-finished streams, kept for late/duplicate checks.
+        self._closed_recv_final_sizes: dict[int, int] = {}
         self._total_window_used = 0
         self._next_stream_id = 0 if is_client else 1
         # Ranges already handed to the caller; a pending range overlapping one of
@@ -49,12 +51,44 @@ class StreamManager:
         """Return both halves of a stream, creating them on first use."""
         stream = self._streams.get(stream_id)
         if stream is None:
-            stream = _StreamState(
-                send=SendStream(stream_id),
-                recv=RecvStream(stream_id, self.config.stream_recv_window),
-            )
+            recv = RecvStream(stream_id, self.config.stream_recv_window)
+            closed_final = self._closed_recv_final_sizes.pop(stream_id, None)
+            if closed_final is not None:
+                recv.read_offset = closed_final
+                recv.highest_offset = closed_final
+                recv.final_size = closed_final
+                recv._fin_delivered = True
+            stream = _StreamState(send=SendStream(stream_id), recv=recv)
             self._streams[stream_id] = stream
         return stream
+
+    @staticmethod
+    def _validate_closed_frame(frame: StreamFrame, final_size: int) -> None:
+        """Validate a duplicate or late frame against an evicted stream's final size."""
+        end = frame.offset + len(frame.data)
+        if end > final_size:
+            raise ProtocolError("stream frame reaches past final size")
+        if frame.fin and end != final_size:
+            raise ProtocolError("stream FIN disagrees with final size")
+
+    def _maybe_compact(self, stream_id: int) -> None:
+        """Evict a stream from active count once receive FIN is delivered and send is done."""
+        state = self._streams.get(stream_id)
+        if state is None or not state.recv._fin_delivered or state.recv.final_size is None:
+            return
+        send = state.send
+        send_unused = (
+            send._final_size is None
+            and send._base_offset == 0
+            and not send._data
+            and not send.has_pending()
+        )
+        if not (send_unused or send.is_finished()):
+            return
+        self._closed_recv_final_sizes[stream_id] = state.recv.final_size
+        del self._streams[stream_id]
+        self._sent.pop(stream_id, None)
+        self._sent_fin.discard(stream_id)
 
     def open_stream(self) -> int:
         """Client ids 0,4,8,...  Server ids 1,5,9,..."""
@@ -191,6 +225,10 @@ class StreamManager:
             end = frame.offset + len(frame.data)
             state = self._streams.get(frame.stream_id)
             if state is None:
+                closed_final = self._closed_recv_final_sizes.get(frame.stream_id)
+                if closed_final is not None:
+                    self._validate_closed_frame(frame, closed_final)
+                    continue
                 if (
                     frame.stream_id not in new_streams
                     and len(self._streams) + len(new_streams) >= self.config.max_concurrent_streams
@@ -221,6 +259,10 @@ class StreamManager:
         end = frame.offset + len(frame.data)
         state = self._streams.get(frame.stream_id)
         if state is None:
+            closed_final = self._closed_recv_final_sizes.get(frame.stream_id)
+            if closed_final is not None:
+                self._validate_closed_frame(frame, closed_final)
+                return
             if len(self._streams) >= self.config.max_concurrent_streams:
                 raise ReceiveWindowExceeded("max concurrent streams exceeded")
             if self._total_window_used + end > self.config.conn_recv_window:
@@ -251,6 +293,8 @@ class StreamManager:
             self._total_window_used -= before - recv.window_used()
             if data or fin:
                 ready.append((stream_id, data, fin))
+            if fin:
+                self._maybe_compact(stream_id)
         return ready
 
     def oldest_unacked(self, max_bytes: int) -> StreamFrame | None:
@@ -286,6 +330,7 @@ class StreamManager:
                     self._sent.pop(frame.stream_id, None)
             if frame.fin:
                 self._sent_fin.discard(frame.stream_id)
+            self._maybe_compact(frame.stream_id)
 
     def on_frames_lost(self, frames: Sequence[Frame]) -> None:
         """Re-queue the lost STREAM ranges. Ignore other frame types."""

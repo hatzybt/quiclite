@@ -9,6 +9,7 @@ from quiclite.core.connection import Connection
 from quiclite.core.interfaces import Config, Event, HandshakeDone, StreamData
 from quiclite.wire.header import (
     AEAD_TAG_LEN,
+    FLAG_HANDSHAKE,
     FLAG_ONE_RTT,
     HEADER_LEN,
     Header,
@@ -185,3 +186,44 @@ def test_one_rtt_packet_before_keys_exist_is_dropped() -> None:
     assert client.stats["packets_received"] == 0
     assert client.stats["auth_failures"] == 0
     assert client.next_event() is None
+
+
+def test_server_data_and_pto_probes_wait_for_handshake_done() -> None:
+    """AUD-07: server must not send 0-RTT ONE_RTT stream data or ONE_RTT PTO probes."""
+    client, server = _pair()
+    client_hello = client.datagrams_to_send(0.0)[0]
+    server.receive_datagram(client_hello, 0.025)
+    assert server.handshake.keys is not None
+    assert server._handshake_done_emitted is False
+
+    # Queuing server stream data before client's first ONE_RTT must only send HANDSHAKE.
+    sid = server.open_stream()
+    server.send(sid, b"wait-until-1rtt", fin=True)
+    initial_out = server.datagrams_to_send(0.025)
+    assert len(initial_out) == 1
+    assert decode_packet(initial_out[0])[0].flags == FLAG_HANDSHAKE
+
+    # If ServerHello is lost and server PTO fires, probes must stay FLAG_HANDSHAKE.
+    t_pto = server.next_timeout()
+    assert t_pto is not None
+    server.handle_timeout(t_pto + 1e-6)
+    probes = server.datagrams_to_send(t_pto + 1e-6)
+    assert len(probes) == 2
+    assert all(decode_packet(d)[0].flags == FLAG_HANDSHAKE for d in probes)
+
+    # Once the client receives ServerHello and sends a ONE_RTT packet, server delivers data.
+    client.receive_datagram(probes[0], t_pto + 0.025)
+    client_1rtt = client.datagrams_to_send(t_pto + 0.025)
+    assert client_1rtt
+    assert decode_packet(client_1rtt[0])[0].flags == FLAG_ONE_RTT
+    server.receive_datagram(client_1rtt[0], t_pto + 0.05)
+    assert server._handshake_done_emitted is True
+
+    server_data = server.datagrams_to_send(t_pto + 0.05)
+    assert server_data
+    assert all(decode_packet(d)[0].flags == FLAG_ONE_RTT for d in server_data)
+    for d in server_data:
+        client.receive_datagram(d, t_pto + 0.075)
+    events: list[Event] = []
+    _drain(client, events)
+    assert StreamData(sid, b"wait-until-1rtt", True) in events

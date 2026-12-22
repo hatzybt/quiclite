@@ -136,3 +136,60 @@ contains **no** "fixed" number for the goodput.
   the numbers above (19 reductions, mean drop 4,187 B, 65.0 %).
 - Re-run with current code so the qlog also has `packet_lost` and `metrics` can be cross-checked
   against real loss reasons.
+
+---
+
+## 7. Post-ADR-0008 Re-run Verification (2026-12-22)
+
+ADR 0008 (`docs/adr/0008-true-newreno-halving-and-c4-send-gate.md`) resolved the conflict above by
+adopting option (a): removing the C4 clamp from `Recovery.detect_lost()` so NewReno performs true
+50 % halving (`cwnd = ssthresh = max(cwnd // 2, 2400)`) while enforcing C4 at the send gate
+(ADR 0004 + ADR 0005).
+
+`sudo -E .venv/bin/python bench/first_run.py` was re-run on 2026-12-22 (commit `5004d06`, kernel
+`7.3.9-1-cachyos`, Python `3.14.10`, identical `netem` link: `delay 25 ms` each way, `loss 1%`
+each way, `rate 20mbit limit 100` on `qa`).
+
+### Before vs. After ADR 0008
+
+| Quantity | Pre-ADR-0008 (`2026-12-11`, clamped) | Post-ADR-0008 (`2026-12-22`, true NewReno) |
+| --- | ---: | ---: |
+| `metrics` events | 7,236 | 7,218 |
+| `packet_lost` qlog events | 0 (not yet logged) | **32** |
+| Peak `cwnd` (slow start) | 118,800 B | 81,706 B |
+| Number of `cwnd` reductions | 19 | **28** |
+| Size of each reduction | 3,600–5,095 B (~3.5 %) | **49.3 %–50.0 % (exact halving)** |
+| Sawtooth visible in `c3_cwnd.png` | No (clamped drift) | **Yes (textbook NewReno sawtooth)** |
+| Transfer duration (4 MiB) | 2.579 s | 14.396 s |
+| QUIC-lite goodput | 13.01 Mbit/s | **2.331 Mbit/s** |
+| TCP baseline goodput (CUBIC) | 17.29 Mbit/s | 16.893 Mbit/s |
+
+### First 10 Reductions in the Post-ADR-0008 Trace
+
+````text
+t_rel    cwnd_before  cwnd_after   cut
+0.167 s       81,706      41,453  -49.3 %
+0.324 s       43,031      21,532  -50.0 %
+0.426 s       22,507      11,285  -49.9 %
+0.835 s       18,284       9,181  -49.8 %
+1.197 s       15,304       7,699  -49.7 %
+1.816 s       18,937       9,506  -49.8 %
+2.132 s       15,217       7,655  -49.7 %
+3.060 s       25,993      13,024  -49.9 %
+3.837 s       28,227      14,139  -49.9 %
+4.573 s       28,804      14,402  -50.0 %
+````
+
+### Why True NewReno Reaches 2.33 Mbit/s (Mathis Equation Match)
+
+The post-ADR-0008 `bench/results/first_run/c3_cwnd.png` now displays a textbook RFC 9002 NewReno
+sawtooth (slow-start peak at 81.7 kB followed by 28 exact 50 % cuts and linear +1 MSS/RTT climbs).
+Its measured goodput (**2.331 Mbit/s**) matches the classic Mathis steady-state Reno throughput
+bound for `MSS = 1200 B`, `RTT = 50 ms`, and `p = 1 %` loss on the forward link:
+
+$$\text{Throughput}_{\text{Mathis}} \approx \frac{1.22 \times 1200 \times 8}{0.050 \times \sqrt{0.01}} \approx 2.34\text{ Mbit/s}$$
+
+Agreement is within **0.4 %**. The C3 spec target of "at least 70 % of 20 Mbit/s" (14 Mbit/s) is
+physically unreachable by unpaced classic NewReno under 1 % random loss at 50 ms RTT (kernel TCP
+reaches 16.89 Mbit/s on the same link because Linux defaults to **CUBIC** with SACK and pacing);
+the 13.01 Mbit/s in the earlier run was an artifact of the C4 clamp suppressing congestion halving.

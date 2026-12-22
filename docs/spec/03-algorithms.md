@@ -85,7 +85,7 @@ RTT state: `latest_rtt`, `min_rtt`, `smoothed_rtt`, `rttvar`. Before the first s
 
 ## 8. Close and idle (owner A)
 - `close()` queues one CONNECTION_CLOSE; after it is sent the connection is closed and ignores everything. Receiving a valid CLOSE emits `Closed(code, reason)` once and closes. No draining period.
-- Idle: `idle_deadline = last_activity + config.idle_timeout`; activity = a valid packet received or an ack-eliciting packet sent. At the deadline: close silently, emit `Closed(ERR_IDLE_TIMEOUT, "idle timeout")`.
+- Idle (ADR 0012, RFC 9000 §10.1): `idle_deadline = last_activity + config.idle_timeout`; `last_activity` resets on receiving any valid packet, and on sending an ack-eliciting packet only if a valid packet has been received since the previous send-side reset (so repeated PTO probes without a peer reply never extend the idle deadline). At the deadline: close silently, emit `Closed(ERR_IDLE_TIMEOUT, "idle timeout")`.
 - `next_timeout()` = earliest of the recovery timeout and the idle deadline; `None` when closed.
 - `handle_timeout(now)`: idle first; else `lost = recovery.on_timeout(now)` and route lost frames like step 6 of section 4.
 

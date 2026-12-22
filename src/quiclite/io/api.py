@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import random
+import socket
 from typing import cast
 
 from quiclite.core.connection import Connection
@@ -119,8 +120,12 @@ async def connect(addr: tuple[str, int], config: Config | None = None) -> QuicCo
     cfg = Config() if config is None else config
     conn = Connection(True, cfg, random.SystemRandom(), loop.time())
     protocol = _ClientProtocol()
-    transport, _ = await loop.create_datagram_endpoint(lambda: protocol, remote_addr=addr)
-    driver = ConnectionDriver(conn, transport, loop, peer_addr=addr, record_events=False)
+    family = socket.AF_INET6 if ":" in addr[0] else socket.AF_INET
+    transport, _ = await loop.create_datagram_endpoint(
+        lambda: protocol, remote_addr=addr, family=family
+    )
+    peer_addr = cast(tuple[str, int], transport.get_extra_info("peername") or addr)
+    driver = ConnectionDriver(conn, transport, loop, peer_addr=peer_addr, record_events=False)
     protocol.driver = driver
     connection = QuicConnection(driver, owns_transport=True)
     try:

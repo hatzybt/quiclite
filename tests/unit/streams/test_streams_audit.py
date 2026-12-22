@@ -167,3 +167,35 @@ def test_stream09_fragmented_ooo_segments_merge_accurately() -> None:
     assert data == bytes(expected)
     assert fin is True
     assert recv.buffered_bytes() == 0
+
+
+def test_stream10_evicts_finished_streams_past_max_concurrent_streams() -> None:
+    """AUD-08: sequential finished streams are evicted so streams past max_concurrent succeed."""
+    mgr = StreamManager(False, Config(max_concurrent_streams=8))
+    for i in range(16):
+        sid = i * 4
+        frame = StreamFrame(sid, 0, f"msg-{i}".encode(), fin=True)
+        mgr.check_frames([frame])
+        mgr.on_stream_frame(frame)
+        ready = mgr.read_ready()
+        assert ready == [(sid, f"msg-{i}".encode(), True)]
+        assert sid not in mgr._streams
+
+    # Duplicate FIN for an evicted stream is accepted without re-delivering FIN.
+    dup = StreamFrame(0, 0, b"msg-0", fin=True)
+    mgr.check_frames([dup])
+    mgr.on_stream_frame(dup)
+    assert mgr.read_ready() == []
+    assert 0 not in mgr._streams
+
+    # Conflicting late data past an evicted stream's final_size still raises ProtocolError.
+    with pytest.raises(ProtocolError):
+        mgr.check_frames([StreamFrame(0, 0, b"msg-0-extra", fin=True)])
+
+    # Replying on a receive-finished stream still works and evicts again once ACKed.
+    mgr.write(0, b"reply", fin=True)
+    assert 0 in mgr._streams
+    sent = mgr.pop_frames(1200)
+    assert sent == [StreamFrame(0, 0, b"reply", True)]
+    mgr.on_frames_acked(sent)
+    assert 0 not in mgr._streams

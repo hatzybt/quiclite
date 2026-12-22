@@ -1,0 +1,135 @@
+{
+  "kernel": "7.3.9-1-cachyos",
+  "python": "3.14.10",
+  "machine": "hatzylaptop",
+  "commit": "5004d063e0271bb9c7c949c298ffd2180e7d52fb",
+  "cpu_affinity": {
+    "client": "2",
+    "server": "3"
+  },
+  "scenario": "H1",
+  "mode": "real",
+  "cells": [
+    {
+      "cell": "H1-quiclite-l0-rtt50-s8",
+      "transport": "quiclite",
+      "loss_percent": 0,
+      "rtt_ms": 50,
+      "streams": 8,
+      "runs": 3,
+      "warmup_discarded": true,
+      "finished": true,
+      "drop": {
+        "drop_at_s": 2.0,
+        "drop_stream": 0,
+        "dropped_pn": 2679,
+        "dropped_at_s": 2.0048091280004883
+      },
+      "messages": 8000,
+      "median_ms": 18239.821,
+      "p25_ms": 8856.172,
+      "p75_ms": 28926.555,
+      "p50_ms": 18239.821,
+      "p95_ms": 39847.761,
+      "p99_ms": 43792.063,
+      "max_ms": 44769.671,
+      "per_stream": {
+        "0": {
+          "p50": 18200.09,
+          "p99": 43708.549
+        },
+        "4": {
+          "p50": 18266.033,
+          "p99": 43786.649
+        },
+        "8": {
+          "p50": 18266.866,
+          "p99": 43787.679
+        },
+        "12": {
+          "p50": 18267.646,
+          "p99": 43788.898
+        },
+        "16": {
+          "p50": 18268.427,
+          "p99": 43790.063
+        },
+        "20": {
+          "p50": 18269.265,
+          "p99": 43790.937
+        },
+        "24": {
+          "p50": 18270.01,
+          "p99": 43791.908
+        },
+        "28": {
+          "p50": 18270.879,
+          "p99": 43792.904
+        }
+      }
+    },
+    {
+      "cell": "H1-tcp_single-l0-rtt50-s8",
+      "transport": "tcp_single",
+      "loss_percent": 0,
+      "rtt_ms": 50,
+      "streams": 8,
+      "runs": 3,
+      "warmup_discarded": true,
+      "finished": true,
+      "drop": {
+        "method": "iptables",
+        "applied": true,
+        "rule": "-p tcp --dport 4433 ! --syn -m statistic --mode nth --every 100000 --packet 0 -j DROP",
+        "dropped_at_s": 2.0251,
+        "drop_stream": 0
+      },
+      "messages": 8000,
+      "median_ms": 1067.7,
+      "p25_ms": 906.355,
+      "p75_ms": 1650.225,
+      "p50_ms": 1067.7,
+      "p95_ms": 1904.687,
+      "p99_ms": 1960.863,
+      "max_ms": 2000.884,
+      "per_stream": {
+        "0": {
+          "p50": 1041.605,
+          "p99": 1931.974
+        },
+        "1": {
+          "p50": 1048.357,
+          "p99": 1938.965
+        },
+        "2": {
+          "p50": 1055.224,
+          "p99": 1944.915
+        },
+        "3": {
+          "p50": 1062.262,
+          "p99": 1952.167
+        },
+        "4": {
+          "p50": 1068.387,
+          "p99": 1958.864
+        },
+        "5": {
+          "p50": 1076.02,
+          "p99": 1965.801
+        },
+        "6": {
+          "p50": 1082.674,
+          "p99": 1973.388
+        },
+        "7": {
+          "p50": 1089.48,
+          "p99": 1979.716
+        }
+      }
+    }
+  ],
+  "tc_commands": [
+    "ip netns exec qa tc qdisc add dev veth-qa root netem delay 25.000ms loss 0% rate 20mbit limit 100",
+    "ip netns exec qb tc qdisc add dev veth-qb root netem delay 25.000ms loss 0%"
+  ]
+}

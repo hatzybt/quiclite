@@ -202,3 +202,35 @@ def test_r7_permanent_blackhole_ends_in_idle_timeout_without_busy_loop(seed: int
     assert BLACKHOLE_IDLE_TIMEOUT <= elapsed <= BLACKHOLE_MAX_TIME, elapsed
     # A busy loop would count hundreds of thousands of steps at the same virtual time.
     assert steps < MAX_STEPS, f"seed {seed}: {steps} simulation steps looks like a busy loop"
+
+
+def test_r7_post_handshake_permanent_blackhole_idles_out() -> None:
+    """AUD-06 / ADR 0012: established 50 ms RTT connection idles out near 30 s, not forever."""
+    config = Config(encrypt=True, idle_timeout=30.0)
+    client_side = Blackhole(start=float("inf"))
+    server_side = Blackhole(start=float("inf"))
+    sim, client, _server, scheduler, counter = _pair(7, config, client_side, server_side)
+
+    sid = client.conn.open_stream()
+    client.conn.send(sid, b"hello", fin=False)
+    assert sim.run_until(
+        lambda s: any(isinstance(e, StreamData) for e in s.server_events)
+        and client.conn.recovery.smoothed_rtt < 0.1,
+        5.0,
+    )
+
+    blackhole_start = scheduler.now
+    client_side.start = server_side.start = blackhole_start
+    client.conn.send(sid, b"lost-forever", fin=True)
+
+    closed_both = sim.run_until(
+        lambda s: _closed(s.client_events) is not None and _closed(s.server_events) is not None,
+        120.0,
+    )
+    assert closed_both is True
+    client_close = _closed(sim.client_events)
+    server_close = _closed(sim.server_events)
+    assert client_close == Closed(ERR_IDLE_TIMEOUT, "idle timeout")
+    assert server_close == Closed(ERR_IDLE_TIMEOUT, "idle timeout")
+    assert blackhole_start + 29.0 <= scheduler.now <= blackhole_start + 35.0
+    assert counter.steps < MAX_STEPS

@@ -1,0 +1,68 @@
+{
+  "kernel": "7.3.9-1-cachyos",
+  "python": "3.14.10",
+  "machine": "hatzylaptop",
+  "commit": "5004d063e0271bb9c7c949c298ffd2180e7d52fb",
+  "cpu_affinity": {
+    "client": "2",
+    "server": "3"
+  },
+  "scenario": "H4",
+  "mode": "real",
+  "cells": [
+    {
+      "cell": "H4-quiclite-l0-rtt100-s1",
+      "transport": "quiclite",
+      "loss_percent": 0,
+      "rtt_ms": 100,
+      "streams": 1,
+      "runs": 5,
+      "warmup_discarded": true,
+      "finished": true,
+      "drop": null,
+      "messages": 4,
+      "median_ms": 159.992,
+      "p25_ms": 159.364,
+      "p75_ms": 160.628,
+      "p50_ms": 159.992,
+      "p95_ms": 161.253,
+      "p99_ms": 161.378,
+      "max_ms": 161.409,
+      "per_stream": {
+        "0": {
+          "p50": 159.992,
+          "p99": 161.378
+        }
+      }
+    },
+    {
+      "cell": "H4-tcp_single-l0-rtt100-s1",
+      "transport": "tcp_single",
+      "loss_percent": 0,
+      "rtt_ms": 100,
+      "streams": 1,
+      "runs": 5,
+      "warmup_discarded": true,
+      "finished": true,
+      "drop": null,
+      "messages": 4,
+      "median_ms": 258.641,
+      "p25_ms": 258.304,
+      "p75_ms": 259.069,
+      "p50_ms": 258.641,
+      "p95_ms": 259.423,
+      "p99_ms": 259.494,
+      "max_ms": 259.511,
+      "per_stream": {
+        "0": {
+          "p50": 258.641,
+          "p99": 259.494
+        }
+      }
+    }
+  ],
+  "tc_commands": [
+    "ip netns exec qa tc qdisc add dev veth-qa root netem delay 50.000ms loss 0% rate 20mbit limit 100",
+    "ip netns exec qb tc qdisc add dev veth-qb root netem delay 50.000ms loss 0%"
+  ]
+}

@@ -90,9 +90,10 @@ class Connection:
         self._first_datagram_sent = False
         self._pending_close: CloseFrame | None = None
         self._received_packet = False
-        # spec 03 section 8: activity is a valid packet received or an ack-eliciting
-        # packet sent; construction itself counts as the first activity.
+        # spec 03 section 8 / ADR 0012 (RFC 9000 §10.1): reset on valid packet received,
+        # and on ack-eliciting send only once until another valid packet arrives.
         self._last_activity = now
+        self._idle_reset_on_send = True
         self._last_metrics: tuple[int, float, float, int] | None = None
 
     def _qlog(self, now: float, name: str, data: dict[str, Any]) -> None:
@@ -145,6 +146,10 @@ class Connection:
         if self.handshake.keys is not None and not self._key_installed_logged:
             self._key_installed_logged = True
             self._qlog(now, "key_installed", {})
+
+    def _handshake_complete(self) -> bool:
+        """True once ONE_RTT packets may be sent (client: keys set; server: HandshakeDone)."""
+        return self._handshake_done_emitted or (self.is_client and self.handshake.keys is not None)
 
     def _is_sealed(self, flags: int) -> bool:
         return (
@@ -199,7 +204,9 @@ class Connection:
         ack_eliciting = any(is_ack_eliciting(frame) for frame in frames)
         if ack_eliciting:
             self.recovery.on_packet_sent(pn, now, len(datagram), True, frames)
-            self._last_activity = now
+            if self._idle_reset_on_send:
+                self._last_activity = now
+                self._idle_reset_on_send = False
         self.stats["packets_sent"] += 1
         self._log_packet_sent(now, pn, len(datagram), ack_eliciting, frames)
         return datagram
@@ -357,6 +364,7 @@ class Connection:
         self._received_packet = True
         self.ack_tracker.on_packet_received(header.pn, now, ack_eliciting)
         self._last_activity = now
+        self._idle_reset_on_send = True
         self.stats["packets_received"] += 1
         self._qlog(now, "packet_received", {"pn": header.pn, "size": len(data)})
         if close_frame is not None:
@@ -399,15 +407,14 @@ class Connection:
     def _build_next_datagram(self, now: float, probes_left: int) -> bytes | None:
         """Build and emit the next outgoing datagram, or None if nothing to send."""
         frames: list[Frame] = []
+        handshake_complete = self._handshake_complete()
         pad_to = (
             self.config.max_datagram_size
-            if self.is_client
-            and not self._first_datagram_sent
-            and not self._handshake_done_emitted
+            if self.is_client and not self._first_datagram_sent and not handshake_complete
             else None
         )
         flags = (
-            FLAG_HANDSHAKE if (pad_to is not None or self.handshake.keys is None) else FLAG_ONE_RTT
+            FLAG_HANDSHAKE if (pad_to is not None or not handshake_complete) else FLAG_ONE_RTT
         )
         if self.ack_tracker.should_send_ack():
             ack = self.ack_tracker.build_ack(now)
@@ -415,10 +422,10 @@ class Connection:
                 frames.append(ack)
                 self.ack_tracker.on_ack_sent()
 
-        if self.crypto_queue and not self._handshake_done_emitted:
+        if self.crypto_queue and not handshake_complete:
             if self._pop_queued_crypto(frames):
                 flags = FLAG_HANDSHAKE
-        elif self.handshake.keys is not None and (
+        elif handshake_complete and (
             self.recovery.can_send(self.config.max_datagram_size) or probes_left > 0
         ):
             flags = FLAG_ONE_RTT
@@ -476,11 +483,13 @@ class Connection:
 
     def _probe_frames(self, max_bytes: int) -> list[Frame]:
         """Build one PTO probe: CRYPTO, new data, oldest unacked data/FIN, then PING."""
-        if self.handshake.keys is None:
-            # Handshake not done: resend the ClientHello (a server has nothing to resend;
-            # it repairs a lost ServerHello when the repeated ClientHello arrives).
-            hellos: list[Frame] = list(self.handshake.start())
-            return hellos if hellos else [PingFrame()]
+        if not self._handshake_complete():
+            if self.is_client:
+                hellos: list[Frame] = list(self.handshake.start())
+                return hellos if hellos else [PingFrame()]
+            # Server before client's first ONE_RTT: resend ServerHello in HANDSHAKE, never 1-RTT.
+            server_hello = getattr(self.handshake, "_server_hello_frame", None)
+            return [server_hello] if server_hello is not None else [PingFrame()]
         frames: list[Frame] = list(self.streams.pop_frames(max_bytes))
         if frames:
             return frames

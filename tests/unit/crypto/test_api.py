@@ -51,3 +51,23 @@ async def _api_round_trip() -> None:
 
 def test_connect_stream_send_receive_and_close() -> None:
     asyncio.run(_api_round_trip())
+
+
+async def _api_localhost_round_trip() -> None:
+    server = await asyncio.wait_for(serve((HOST, 0)), timeout=5)
+    client = await asyncio.wait_for(connect(("localhost", server.addr[1])), timeout=5)
+    try:
+        accepted = await asyncio.wait_for(server.accept(), timeout=5)
+        stream_id = client.open_stream()
+        client.send(stream_id, b"hi-localhost", fin=True)
+        assert await _wait_event(accepted, StreamData) == StreamData(0, b"hi-localhost", True)
+        accepted.send(stream_id, b"ok-localhost", fin=True)
+        assert await _wait_event(client, StreamData) == StreamData(0, b"ok-localhost", True)
+        await asyncio.wait_for(client.close(), timeout=5)
+    finally:
+        await asyncio.wait_for(server.close(), timeout=5)
+
+
+def test_connect_by_localhost_hostname_round_trip() -> None:
+    """AUD-09: connect(('localhost', port)) resolves peername cleanly without ValueError."""
+    asyncio.run(_api_localhost_round_trip())

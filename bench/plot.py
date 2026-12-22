@@ -127,14 +127,14 @@ def cells_of(meta: dict[str, Any], transport: str, **filters: Any) -> list[dict[
     ]
 
 
-def _new_figure(width: float, height: float) -> tuple[Any, Any]:
-    """Import matplotlib lazily (Agg) and give back (figure, axes factory)."""
+def _new_figure(width: float, height: float, nrows: int = 1) -> tuple[Any, Any]:
+    """Import matplotlib lazily (Agg) and give back (figure, axes)."""
     import matplotlib
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    return plt.subplots(figsize=(width, height))
+    return plt.subplots(nrows=nrows, figsize=(width, height))
 
 
 def _save(figure: Any, path: Path) -> Path:
@@ -154,12 +154,17 @@ def _save(figure: Any, path: Path) -> Path:
 
 
 def delivery_points(run: dict[str, Any], interval_s: float | None) -> dict[int, list[float]]:
-    """Per stream: the (write time + latency) of every delivered message, in seconds."""
+    """Per stream: relative delivery time of every delivered message, in seconds."""
     points: dict[int, list[float]] = {}
     for row in run["messages"]:
         stream = int(row["stream"])
-        index = int(row["index"])
-        x = (index * interval_s if interval_s else index) + float(row["latency_ms"]) / 1000.0
+        if "delivered_at_s" in row:
+            x = float(row["delivered_at_s"])
+        elif "sent_at_s" in row:
+            x = float(row["sent_at_s"]) + float(row["latency_ms"]) / 1000.0
+        else:
+            index = int(row["index"])
+            x = (index * interval_s if interval_s else index) + float(row["latency_ms"]) / 1000.0
         points.setdefault(stream, []).append(x)
     return points
 
@@ -174,7 +179,7 @@ def plot_h1_timeline(results_root: Path, out: Path, scenarios_dir: Path) -> Path
     if not transports:
         return None
     interval_s = scenario_interval(scenarios_dir, "H1")
-    figure, axes = _new_figure(12, 4.4 * len(transports))
+    figure, axes = _new_figure(12, 4.4 * len(transports), nrows=len(transports))
     if len(transports) == 1:
         axes = [axes]
     for axis, transport in zip(axes, transports, strict=True):

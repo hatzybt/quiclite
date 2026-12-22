@@ -11,9 +11,10 @@ from quiclite.wire.header import FLAG_ONE_RTT, Header, decode_packet, encode_pac
 
 
 class _NoHandshake:
-    """Enough of the Handshake surface to let a test send STREAM data directly."""
+    """Minimal Handshake stand-in so cwnd tests send STREAM data starting at pn=0."""
 
     keys = object()  # only compared with None when Config.encrypt is False
+    done = True
 
     def start(self) -> list[Any]:
         return []
@@ -21,11 +22,31 @@ class _NoHandshake:
     def on_crypto(self, frame: Any) -> list[Any]:
         return []
 
+    def on_one_rtt_received(self) -> None:
+        return None
+
+    def has_pending(self) -> bool:
+        return False
+
+    def pop_crypto(self, max_bytes: int) -> list[Any]:
+        return []
+
+    def on_frames_lost(self, frames: Any) -> None:
+        return None
+
+    def probe_frames(self) -> list[Any]:
+        return []
+
+    def take_key_installed(self) -> bool:
+        return False
+
+    def take_done(self) -> bool:
+        return False
+
 
 def _client(qlog: list[dict[str, Any]] | None = None) -> Connection:
     client = Connection(True, Config(encrypt=False), random.Random(1), 0.0, qlog)
     client.handshake = _NoHandshake()  # type: ignore[assignment]
-    client.crypto_queue.clear()
     return client
 
 

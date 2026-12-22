@@ -62,14 +62,14 @@ def test_first_client_datagram_is_exactly_1200_bytes() -> None:
 
 def test_queued_crypto_goes_in_a_padded_handshake_packet() -> None:
     conn = _conn()
-    conn.crypto_queue.append(CryptoFrame(0, b"hello"))
+    conn.handshake.on_frames_lost([CryptoFrame(0, b"hello")])
     datagram = conn.datagrams_to_send(1.0)[0]
     header, body = decode_packet(datagram)
 
     assert header.flags == FLAG_HANDSHAKE
     assert len(datagram) == 1200
     assert CryptoFrame(0, b"hello") in decode_frames(body)
-    assert conn.crypto_queue == []
+    assert conn.handshake.has_pending() is False
 
 
 def test_pn_increases_by_one_for_each_packet() -> None:

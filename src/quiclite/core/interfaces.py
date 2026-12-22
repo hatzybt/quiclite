@@ -1,11 +1,11 @@
-"""Shared types for core modules (owner A). FROZEN at end of week 1."""
+"""Shared types for core modules (owner A). Frozen public types (see ADR 0013)."""
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from quiclite.wire.frames import AckFrame, CryptoFrame, Frame, StreamFrame
+from quiclite.wire.frames import Frame
 
 QlogSink = Callable[[dict[str, Any]], None]
 
@@ -77,83 +77,3 @@ class Closed:
 
 
 Event = HandshakeDone | StreamData | Closed
-
-
-class StreamsLike(Protocol):
-    """Protocol satisfied by StreamManager."""
-
-    def open_stream(self) -> int:
-        """Allocate and return the next local stream id."""
-        ...
-
-    def write(self, stream_id: int, data: bytes, fin: bool = False) -> None:
-        """Queue outgoing stream bytes and optional FIN."""
-        ...
-
-    def has_pending(self) -> bool:
-        """Return True when stream frames are ready to pop."""
-        ...
-
-    def pop_frames(self, max_bytes: int) -> list[StreamFrame]:
-        """Pop stream frames whose encoded size sums to at most ``max_bytes``."""
-        ...
-
-    def on_stream_frame(self, frame: StreamFrame) -> None:
-        """Buffer an incoming STREAM frame."""
-        ...
-
-    def read_ready(self) -> list[tuple[int, bytes, bool]]:
-        """Drain contiguous deliverable bytes across streams."""
-        ...
-
-    def on_frames_acked(self, frames: Sequence[Frame]) -> None:
-        """Mark acknowledged stream frames."""
-        ...
-
-    def on_frames_lost(self, frames: Sequence[Frame]) -> None:
-        """Re-queue lost stream frames for retransmission."""
-        ...
-
-
-class RecoveryLike(Protocol):
-    """Protocol satisfied by Recovery."""
-
-    bytes_in_flight: int
-    cwnd: int
-    ssthresh: float
-    smoothed_rtt: float
-    probe_needed: bool
-
-    def on_packet_sent(
-        self, pn: int, now: float, size: int, ack_eliciting: bool, frames: Sequence[Frame]
-    ) -> None:
-        """Record a sent packet."""
-        ...
-
-    def on_ack_received(self, ack: AckFrame, now: float) -> AckResult:
-        """Process an incoming ACK frame."""
-        ...
-
-    def on_timeout(self, now: float) -> list[SentPacket]:
-        """Handle a recovery timer expiration."""
-        ...
-
-    def next_timeout(self) -> float | None:
-        """Return the next recovery deadline, or None."""
-        ...
-
-    def can_send(self, size: int) -> bool:
-        """Return True if ``size`` bytes fit within the congestion window."""
-        ...
-
-
-class HandshakeLike(Protocol):
-    """Protocol satisfied by Handshake."""
-
-    def start(self) -> list[CryptoFrame]:
-        """Return initial handshake frames to queue."""
-        ...
-
-    def on_crypto(self, frame: CryptoFrame) -> list[CryptoFrame]:
-        """Process an incoming CRYPTO frame and return any reply frames."""
-        ...

@@ -79,13 +79,8 @@ class Connection:
         self.ack_tracker = AckTracker()
 
         self.events: deque[Event] = deque()
-        # 03 section 4 step 10 / section 2 step 5: the client queues its ClientHello
-        # on construction; the server queues nothing until a ClientHello arrives.
-        self.crypto_queue: list[CryptoFrame] = list(self.handshake.start())
         self.pn = 0
         self.closed = False
-        self._handshake_done_emitted = False
-        self._key_installed_logged = False
         self._first_datagram_sent = False
         self._pending_close: CloseFrame | None = None
         self._received_packet = False
@@ -131,24 +126,12 @@ class Connection:
         self.events.append(Closed(error_code, reason))
         self._qlog(now, "connection_closed", {"error_code": error_code, "reason": reason})
 
-    def _maybe_handshake_done(self, flags: int, now: float) -> None:
-        """03 section 4 step 10: client on keys, server on its first ONE_RTT packet."""
-        if self._handshake_done_emitted:
-            return
-        client_ready = self.is_client and self.handshake.keys is not None
-        server_ready = not self.is_client and flags == FLAG_ONE_RTT
-        if not (client_ready or server_ready):
-            return
-        self._handshake_done_emitted = True
-        self.crypto_queue.clear()  # nothing can require handshake bytes after this point (ADR 0006)
-        self.events.append(HandshakeDone())
-        if self.handshake.keys is not None and not self._key_installed_logged:
-            self._key_installed_logged = True
+    def _flush_handshake_transitions(self, now: float) -> None:
+        """Emit one-shot qlog key_installed and HandshakeDone events owned by Handshake."""
+        if self.handshake.take_key_installed():
             self._qlog(now, "key_installed", {})
-
-    def _handshake_complete(self) -> bool:
-        """True once ONE_RTT packets may be sent (client: keys set; server: HandshakeDone)."""
-        return self._handshake_done_emitted or (self.is_client and self.handshake.keys is not None)
+        if self.handshake.take_done():
+            self.events.append(HandshakeDone())
 
     def _is_sealed(self, flags: int) -> bool:
         return (
@@ -227,18 +210,9 @@ class Connection:
             self._sync_recovery_stats()
             self._emit_metrics(now)
         elif isinstance(frame, CryptoFrame):
-            # After the handshake completes, CRYPTO carries nothing useful: ignoring it keeps a
-            # repeated (or injected) ClientHello from queueing new CRYPTO packets (ADR 0006).
-            if not self._handshake_done_emitted:
-                had_keys = self.handshake.keys is not None
-                self.crypto_queue.extend(self.handshake.on_crypto(frame))
-                if (
-                    not had_keys
-                    and self.handshake.keys is not None
-                    and not self._key_installed_logged
-                ):
-                    self._key_installed_logged = True
-                    self._qlog(now, "key_installed", {})
+            self.handshake.on_crypto(frame)
+            if self.handshake.take_key_installed():
+                self._qlog(now, "key_installed", {})
         elif isinstance(frame, PingFrame):
             # PING is ack-eliciting; the counter is handy for the week-1 exchange.
             self.stats["pings_received"] += 1
@@ -258,9 +232,7 @@ class Connection:
             reason = self.recovery.loss_reason(packet.pn)
             self._qlog(when, "packet_lost", {"pn": packet.pn, "reason": reason})
             self.streams.on_frames_lost(packet.frames)
-            for lost_frame in packet.frames:
-                if isinstance(lost_frame, CryptoFrame) and not self._handshake_done_emitted:
-                    self.crypto_queue.append(lost_frame)
+            self.handshake.on_frames_lost(packet.frames)
 
     def _decode_and_validate_packet(
         self, data: bytes, now: float
@@ -273,7 +245,7 @@ class Connection:
             return None
         if self.closed:
             return None
-        if self.config.encrypt and self._handshake_done_emitted and header.flags == FLAG_HANDSHAKE:
+        if self.config.encrypt and self.handshake.done and header.flags == FLAG_HANDSHAKE:
             return None
         sealed = header.flags == FLAG_ONE_RTT and self.config.encrypt
         if sealed:
@@ -365,7 +337,9 @@ class Connection:
             self._qlog(
                 now, "stream_data", {"stream_id": stream_id, "nbytes": len(stream_data), "fin": fin}
             )
-        self._maybe_handshake_done(header.flags, now)
+        if header.flags == FLAG_ONE_RTT:
+            self.handshake.on_one_rtt_received()
+        self._flush_handshake_transitions(now)
 
     def _fit_close_frame(self, frame: CloseFrame, flags: int) -> CloseFrame:
         """Truncate a close reason on a UTF-8 boundary so the datagram fits max_datagram_size."""
@@ -378,25 +352,10 @@ class Connection:
         reason = raw.decode("utf-8", errors="ignore")
         return CloseFrame(frame.error_code, reason)
 
-    def _pop_queued_crypto(self, frames: list[Frame]) -> bool:
-        """Append queued CRYPTO frames that fit a HANDSHAKE packet; True if any added."""
-        room = self._budget_left(frames, FLAG_HANDSHAKE)
-        pending, self.crypto_queue = self.crypto_queue, []
-        added = False
-        for crypto_frame in pending:
-            size = encoded_size(crypto_frame)
-            if size > room:
-                self.crypto_queue.append(crypto_frame)
-                continue
-            frames.append(crypto_frame)
-            room -= size
-            added = True
-        return added
-
     def _build_next_datagram(self, now: float, probes_left: int) -> bytes | None:
         """Build and emit the next outgoing datagram, or None if nothing to send."""
         frames: list[Frame] = []
-        handshake_complete = self._handshake_complete()
+        handshake_complete = self.handshake.done
         pad_to = (
             self.config.max_datagram_size
             if self.is_client and not self._first_datagram_sent and not handshake_complete
@@ -411,8 +370,10 @@ class Connection:
                 frames.append(ack)
                 self.ack_tracker.on_ack_sent()
 
-        if self.crypto_queue and not handshake_complete:
-            if self._pop_queued_crypto(frames):
+        if self.handshake.has_pending():
+            crypto_frames = self.handshake.pop_crypto(self._budget_left(frames, FLAG_HANDSHAKE))
+            if crypto_frames:
+                frames.extend(crypto_frames)
                 flags = FLAG_HANDSHAKE
         elif handshake_complete and (
             self.recovery.can_send(self.config.max_datagram_size) or probes_left > 0
@@ -470,13 +431,9 @@ class Connection:
 
     def _probe_frames(self, max_bytes: int) -> list[Frame]:
         """Build one PTO probe: CRYPTO, new data, oldest unacked data/FIN, then PING."""
-        if not self._handshake_complete():
-            if self.is_client:
-                hellos: list[Frame] = list(self.handshake.start())
-                return hellos if hellos else [PingFrame()]
-            # Server before client's first ONE_RTT: resend ServerHello in HANDSHAKE, never 1-RTT.
-            server_hello = getattr(self.handshake, "_server_hello_frame", None)
-            return [server_hello] if server_hello is not None else [PingFrame()]
+        if not self.handshake.done:
+            crypto_probes: list[Frame] = list(self.handshake.probe_frames())
+            return crypto_probes if crypto_probes else [PingFrame()]
         frames: list[Frame] = list(self.streams.pop_frames(max_bytes))
         if frames:
             return frames

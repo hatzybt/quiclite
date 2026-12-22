@@ -194,7 +194,7 @@ def test_server_data_and_pto_probes_wait_for_handshake_done() -> None:
     client_hello = client.datagrams_to_send(0.0)[0]
     server.receive_datagram(client_hello, 0.025)
     assert server.handshake.keys is not None
-    assert server._handshake_done_emitted is False
+    assert server.handshake.done is False
 
     # Queuing server stream data before client's first ONE_RTT must only send HANDSHAKE.
     sid = server.open_stream()
@@ -217,7 +217,7 @@ def test_server_data_and_pto_probes_wait_for_handshake_done() -> None:
     assert client_1rtt
     assert decode_packet(client_1rtt[0])[0].flags == FLAG_ONE_RTT
     server.receive_datagram(client_1rtt[0], t_pto + 0.05)
-    assert server._handshake_done_emitted is True
+    assert server.handshake.done is True
 
     server_data = server.datagrams_to_send(t_pto + 0.05)
     assert server_data

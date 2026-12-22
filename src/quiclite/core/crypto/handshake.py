@@ -14,6 +14,7 @@ factories exist instead of keyword arguments.
 from __future__ import annotations
 
 import hmac
+from collections.abc import Sequence
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
@@ -24,7 +25,7 @@ from quiclite.core.crypto.aead import PacketKeys
 from quiclite.core.crypto.keys import derive_keys
 from quiclite.core.interfaces import Rng
 from quiclite.wire.errors import ProtocolError
-from quiclite.wire.frames import CryptoFrame
+from quiclite.wire.frames import CryptoFrame, Frame, encoded_size
 
 CLIENT_HELLO = 0x01
 SERVER_HELLO = 0x02
@@ -89,6 +90,10 @@ class Handshake:
         self._keys: PacketKeys | None = None
         self._signing_key: Ed25519PrivateKey | None = None
         self._pinned_key: Ed25519PublicKey | None = None
+        self._done = False
+        self._keys_installed_pending = False
+        self._done_pending = False
+        self._queue: list[CryptoFrame] = list(self.start())
 
     def start(self) -> list[CryptoFrame]:
         """Client: returns [ClientHello]. Server: returns []."""
@@ -97,12 +102,85 @@ class Handshake:
         return []
 
     def on_crypto(self, frame: CryptoFrame) -> list[CryptoFrame]:
-        """Returns frames to send back ([] when nothing to send). Idempotent for repeated hellos."""
+        """Process one CRYPTO frame, queueing any reply. Ignores CRYPTO once done (ADR 0006)."""
+        if self._done:
+            return []
         if frame.offset != 0:
             raise ProtocolError(f"CRYPTO frame offset must be 0, got {frame.offset}")
+        had_keys = self._keys is not None
+        replies = self._on_server_hello(frame) if self._is_client else self._on_client_hello(frame)
+        if not had_keys and self._keys is not None:
+            self._keys_installed_pending = True
+        if self._is_client and self._keys is not None and not self._done:
+            self._done = True
+            self._done_pending = True
+            self._queue.clear()
+        elif replies and not self._done:
+            self._queue.extend(replies)
+        return replies
+
+    def on_one_rtt_received(self) -> None:
+        """Notify the handshake that a valid ONE_RTT packet arrived (completes server side)."""
+        if not self._is_client and not self._done:
+            self._done = True
+            self._done_pending = True
+            self._queue.clear()
+
+    @property
+    def done(self) -> bool:
+        """True once the handshake has completed on this side."""
+        return self._done
+
+    def has_pending(self) -> bool:
+        """True if outgoing CRYPTO frames are queued while the handshake is incomplete."""
+        return bool(self._queue) and not self._done
+
+    def pop_crypto(self, max_bytes: int) -> list[CryptoFrame]:
+        """Pop queued CRYPTO frames whose encoded sizes fit ``max_bytes``."""
+        if self._done or not self._queue:
+            self._queue.clear()
+            return []
+        out: list[CryptoFrame] = []
+        remaining = max_bytes
+        pending, self._queue = self._queue, []
+        for frame in pending:
+            size = encoded_size(frame)
+            if size > remaining:
+                self._queue.append(frame)
+                continue
+            out.append(frame)
+            remaining -= size
+        return out
+
+    def on_frames_lost(self, frames: Sequence[Frame]) -> None:
+        """Re-queue lost CRYPTO frames only while the handshake is incomplete (ADR 0006)."""
+        if self._done:
+            return
+        for frame in frames:
+            if isinstance(frame, CryptoFrame):
+                self._queue.append(frame)
+
+    def probe_frames(self) -> list[CryptoFrame]:
+        """CRYPTO frame(s) to repeat on a pre-completion PTO probe (client or server)."""
+        if self._done:
+            return []
         if self._is_client:
-            return self._on_server_hello(frame)
-        return self._on_client_hello(frame)
+            return self.start()
+        return [self._server_hello_frame] if self._server_hello_frame is not None else []
+
+    def take_key_installed(self) -> bool:
+        """Return True once after session keys are installed."""
+        if self._keys_installed_pending:
+            self._keys_installed_pending = False
+            return True
+        return False
+
+    def take_done(self) -> bool:
+        """Return True once after the handshake completes on this endpoint."""
+        if self._done_pending:
+            self._done_pending = False
+            return True
+        return False
 
     def enable_signing(self, signing_key: Ed25519PrivateKey) -> None:
         """Make this (server) handshake sign its ServerHello. Used by ``signing_server``."""

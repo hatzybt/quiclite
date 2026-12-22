@@ -112,13 +112,15 @@ def test_client_queues_its_client_hello_on_construction() -> None:
     """03 section 2 step 5: a new client has one CRYPTO frame waiting to go out."""
     client, server = _pair()
 
-    assert len(client.crypto_queue) == 1
-    hello = client.crypto_queue[0]
+    assert client.handshake.has_pending() is True
+    queued = client.handshake.pop_crypto(1200)
+    assert len(queued) == 1
+    hello = queued[0]
     assert isinstance(hello, CryptoFrame)
     assert hello.offset == 0
     assert hello.data[0] == CLIENT_HELLO_FIRST_BYTE
     assert len(hello.data) == 33  # 1 type byte + 32-byte X25519 public key
-    assert server.crypto_queue == []  # the server waits for the client
+    assert server.handshake.has_pending() is False  # the server waits for the client
 
 
 def test_server_answers_a_client_hello_with_a_server_hello() -> None:
@@ -130,8 +132,10 @@ def test_server_answers_a_client_hello_with_a_server_hello() -> None:
     server.receive_datagram(first[0], STEP)
 
     assert server.handshake.keys is not None
-    assert len(server.crypto_queue) == 1
-    assert server.crypto_queue[0].data[0] == SERVER_HELLO_FIRST_BYTE
+    assert server.handshake.has_pending() is True
+    queued = server.handshake.pop_crypto(1200)
+    assert len(queued) == 1
+    assert queued[0].data[0] == SERVER_HELLO_FIRST_BYTE
     assert server.next_event() is None  # the server waits for ONE_RTT (step 10)
 
 
@@ -256,7 +260,7 @@ def test_probe_before_the_handshake_resends_the_client_hello() -> None:
     """ADR-0001 item 11: with no keys the probe repeats the ClientHello in HANDSHAKE packets."""
     client, _ = _pair()
     client.datagrams_to_send(STEP)  # send (and drop) the first ClientHello
-    assert client.crypto_queue == []
+    assert client.handshake.has_pending() is False
 
     pto = _fire_pto(client, 2 * STEP)
     datagrams = client.datagrams_to_send(pto)
@@ -360,7 +364,7 @@ def test_the_probe_trim_counts_the_stream_frame_header() -> None:
 def test_a_stale_queued_crypto_frame_is_not_sent_after_the_handshake() -> None:
     """ADR 0006: CRYPTO is only sent while the handshake is incomplete."""
     client, _, now = _handshake_done_pair()
-    client.crypto_queue.append(CryptoFrame(0, bytes([CLIENT_HELLO_FIRST_BYTE]) + bytes(32)))
+    client.handshake.on_frames_lost([CryptoFrame(0, bytes([CLIENT_HELLO_FIRST_BYTE]) + bytes(32))])
 
     for datagram in client.datagrams_to_send(now + STEP):
         header, body = decode_packet(datagram)
@@ -371,13 +375,13 @@ def test_a_stale_queued_crypto_frame_is_not_sent_after_the_handshake() -> None:
 def test_no_crypto_packet_is_sent_after_the_handshake_is_done() -> None:
     """A repeated ServerHello must not queue new CRYPTO once the keys are installed."""
     client, _, now = _handshake_done_pair()
-    assert client.crypto_queue == []
+    assert client.handshake.has_pending() is False
 
     repeated_hello = CryptoFrame(0, bytes([SERVER_HELLO_FIRST_BYTE]) + bytes(32))
     packet = _plain_packet([repeated_hello], pn=999, cid=client.cid, flags=FLAG_HANDSHAKE)
     client.receive_datagram(packet, now + STEP)
 
-    assert client.crypto_queue == []
+    assert client.handshake.has_pending() is False
     for datagram in client.datagrams_to_send(now + 2 * STEP):
         header, body = decode_packet(datagram)
         assert header.flags != FLAG_HANDSHAKE
@@ -397,4 +401,4 @@ def test_a_lost_crypto_frame_is_not_requeued_after_the_handshake() -> None:
 
     client._route_lost([lost])
 
-    assert client.crypto_queue == []
+    assert client.handshake.has_pending() is False

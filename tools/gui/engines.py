@@ -1367,7 +1367,7 @@ class PlaygroundEngine:
         self._link_sc.filters.append(filter_sc)
         # Complete initial handshake immediately in sim time
         self._sim.run_until(
-            lambda _s: self._client is not None and self._client._handshake_done_emitted, 5.0
+            lambda _s: self._client is not None and self._client.handshake.done, 5.0
         )
         self.elapsed = self._scheduler.now
         self.handshake_done = True

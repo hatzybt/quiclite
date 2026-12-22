@@ -108,7 +108,7 @@ def test_client_crypto_installs_keys_and_emits_handshake_done() -> None:
     assert conn.handshake.keys is not None
     assert conn.next_event() == HandshakeDone()
     assert conn.next_event() is None
-    assert conn.crypto_queue == []
+    assert conn.handshake.has_pending() is False
 
 
 def test_server_crypto_queues_reply_and_one_rtt_finishes_handshake() -> None:
@@ -116,7 +116,7 @@ def test_server_crypto_queues_reply_and_one_rtt_finishes_handshake() -> None:
     server.receive_datagram(_packet([_client_hello()], pn=1, cid=b"\x11" * 8), 1.0)
 
     assert server.handshake.keys is not None
-    assert any(isinstance(frame, CryptoFrame) for frame in server.crypto_queue)
+    assert server.handshake.has_pending() is True
     assert server.next_event() is None  # the server waits for ONE_RTT
 
     server.receive_datagram(
@@ -137,7 +137,7 @@ def test_ack_heals_and_requeues_lost_crypto_frames() -> None:
     ack = AckFrame(largest=4, delay_us=0, ranges=((4, 4),))
     conn.receive_datagram(_packet([ack], pn=10), 1.0)
 
-    assert conn.crypto_queue == [lost_crypto]
+    assert conn.handshake.pop_crypto(1200) == [lost_crypto]
     assert conn.stats["packets_received"] == 1
     # pn 1 was lost and pn 4 acked; pn 2 and 3 are still in flight (200 bytes).
     assert conn.recovery.bytes_in_flight == 200

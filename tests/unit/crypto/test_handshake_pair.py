@@ -105,3 +105,47 @@ def test_garbage_client_hello_raises_protocol_error(data: bytes) -> None:
     with pytest.raises(ProtocolError):
         server.on_crypto(CryptoFrame(0, data))
     assert server.keys is None
+
+
+def test_handshake_lifecycle_queue_probes_loss_and_adr0006() -> None:
+    """Deepened Handshake owns CRYPTO queue, server/client probes, and post-done suppression."""
+    client, server = make_pair()
+
+    # Client starts with ClientHello queued; server starts empty.
+    assert client.has_pending() is True
+    assert server.has_pending() is False
+    ch = client.pop_crypto(1200)
+    assert len(ch) == 1
+    assert client.has_pending() is False
+    assert client.probe_frames() == ch
+
+    # Server processes ClientHello -> keys installed, ServerHello queued + available for probe.
+    server.on_crypto(ch[0])
+    assert server.take_key_installed() is True
+    assert server.take_key_installed() is False
+    assert server.done is False
+    assert server.has_pending() is True
+    sh = server.pop_crypto(1200)
+    assert len(sh) == 1
+    assert server.probe_frames() == sh
+
+    # Client processes ServerHello -> keys + done transitions fire once; ADR 0006 suppresses later.
+    client.on_crypto(sh[0])
+    assert client.done is True
+    assert client.take_key_installed() is True
+    assert client.take_done() is True
+    assert client.take_done() is False
+    client.on_frames_lost(ch)
+    assert client.has_pending() is False
+    assert client.probe_frames() == []
+
+    # Server completes on ONE_RTT -> clears queue and ignores late lost CRYPTO (ADR 0006).
+    server.on_frames_lost(sh)
+    assert server.has_pending() is True
+    server.on_one_rtt_received()
+    assert server.done is True
+    assert server.take_done() is True
+    assert server.has_pending() is False
+    server.on_frames_lost(sh)
+    assert server.has_pending() is False
+    assert server.probe_frames() == []

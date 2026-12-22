@@ -493,39 +493,11 @@ class Connection:
         frames: list[Frame] = list(self.streams.pop_frames(max_bytes))
         if frames:
             return frames
-        # ADR-0003: no new data left, so repeat the oldest unacked range to repair
-        # a tail loss. This is a probe, not a loss: the original packet stays in flight.
+        # ADR-0003/0006/0010: repeat the oldest unacked range sized to fit max_bytes.
         oldest = self.streams.oldest_unacked(max_bytes)
         if oldest is not None:
-            trimmed = self._fit_stream_frame(oldest, max_bytes)
-            if trimmed is not None:
-                return [trimmed]
+            return [oldest]
         return [PingFrame()]
-
-    @staticmethod
-    def _fit_stream_frame(frame: StreamFrame, max_bytes: int) -> StreamFrame | None:
-        """Trim a re-sent range so its ENCODED size fits the packet budget (ADR 0006).
-
-        ``StreamManager.oldest_unacked`` limits the payload, not the STREAM frame header
-        (type + stream id + offset + length varints), so a full-size range used to make the
-        datagram 8 bytes longer than ``max_datagram_size`` (soak seed 4: 1208-byte packets).
-        A trimmed range never carries FIN: the FIN belongs with the last byte only.
-        """
-        overhead = (
-            1
-            + varint_size(frame.stream_id)
-            + varint_size(frame.offset)
-            + varint_size(len(frame.data))
-        )
-        room = max_bytes - overhead
-        if room < 0 or (room == 0 and not frame.fin):
-            return None
-        if len(frame.data) <= room:
-            return frame
-        data = frame.data[:room]
-        if not data:
-            return None
-        return StreamFrame(frame.stream_id, frame.offset, data, False)
 
     def next_timeout(self) -> float | None:
         """Earliest of the recovery and idle deadlines, or None when closed (spec 03 s8)."""

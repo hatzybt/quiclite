@@ -326,16 +326,23 @@ def test_a_tail_probe_never_exceeds_the_max_datagram_size() -> None:
 
 
 def test_the_probe_trim_counts_the_stream_frame_header() -> None:
-    """A range that fits the budget but not with its header is trimmed, never FIN."""
-    frame = StreamFrame(0, 374_382, bytes(1167), fin=True)  # encodes to 1175 bytes
+    """StreamManager.oldest_unacked fits the ENCODED frame budget and drops FIN when trimmed."""
+    client = Connection(True, Config(encrypt=False), random.Random(9), 0.0)
+    sid = client.open_stream()
+    prefix = bytes(374_382)
+    tail = bytes(1167)
+    client.send(sid, prefix + tail, fin=True)
+    while client.streams.pop_frames(1200):
+        pass
+    client.streams.on_frames_acked([StreamFrame(sid, 0, prefix, fin=False)])
 
-    trimmed = Connection._fit_stream_frame(frame, 1167)
+    trimmed = client.streams.oldest_unacked(1167)
 
     assert trimmed is not None
     assert encoded_size(trimmed) <= 1167
-    assert len(trimmed.data) < len(frame.data)
+    assert len(trimmed.data) < len(tail)
     assert trimmed.fin is False
-    assert trimmed.offset == frame.offset
+    assert trimmed.offset == len(prefix)
 
 
 def test_a_stale_queued_crypto_frame_is_not_sent_after_the_handshake() -> None:

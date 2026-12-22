@@ -1,50 +1,52 @@
-"""Regression tests for Stage 1 streams audit findings (STREAM-01..STREAM-09)."""
+"""Regression tests for Stage 1 streams audit findings (STREAM-01..STREAM-10)."""
 from __future__ import annotations
 
 import pytest
 
 from quiclite.core.interfaces import Config
-from quiclite.core.streams.manager import StreamManager
-from quiclite.core.streams.recv_stream import RecvStream
-from quiclite.core.streams.send_stream import SendStream
+from quiclite.core.streams import StreamManager
 from quiclite.wire.errors import ProtocolError, ReceiveWindowExceeded
-from quiclite.wire.frames import StreamFrame, encode_frames
+from quiclite.wire.frames import StreamFrame, encode_frames, encoded_size
 
 
 def test_stream01_fin_below_buffered_ooo_bytes_rejected() -> None:
     """STREAM-01: FIN shrinking final_size below buffered OOO bytes raises ProtocolError."""
     # Case A: contiguous merge would deliver past final_size and hang FIN.
-    s1 = RecvStream(0, 1024)
-    s1.on_frame(5, b"world", False)
+    m1 = StreamManager(False, Config(stream_recv_window=1024, conn_recv_window=4096))
+    m1.on_stream_frame(StreamFrame(0, 5, b"world", False))
     with pytest.raises(ProtocolError):
-        s1.on_frame(0, b"hello", True)
-    assert s1.final_size is None
+        m1.on_stream_frame(StreamFrame(0, 0, b"hello", True))
+    assert m1.read_ready() == []
 
     # Case B: disjoint gap would permanently trap buffered bytes.
-    s2 = RecvStream(0, 1024)
-    s2.on_frame(10, b"world", False)
+    m2 = StreamManager(False, Config(stream_recv_window=1024, conn_recv_window=4096))
+    m2.on_stream_frame(StreamFrame(0, 10, b"world", False))
     with pytest.raises(ProtocolError):
-        s2.on_frame(0, b"hi", True)
-    assert s2.final_size is None
+        m2.on_stream_frame(StreamFrame(0, 0, b"hi", True))
+    assert m2.read_ready() == []
 
 
 def test_stream02_oldest_unacked_works_without_fin_and_stops_at_ack_hole() -> None:
     """STREAM-02 / ADR 0010: oldest_unacked works on open streams and respects ack holes."""
-    send = SendStream(0)
-    send.write(b"0123456789abcdef", fin=False)
-    send.pop(16)
-    assert send.oldest_unacked(100) == (0, b"0123456789abcdef", False)
-
-    # With [5, 15) acked, oldest unacked stops at offset 5 instead of resending acked bytes.
-    send.on_acked(5, 10, False)
-    assert send.oldest_unacked(12) == (0, b"01234", False)
-
     mgr = StreamManager(True, Config())
     sid = mgr.open_stream()
-    mgr.write(sid, b"hello world", fin=False)
+    mgr.write(sid, b"0123456789abcdef", fin=False)
     mgr.pop_frames(100)
-    probe = mgr.oldest_unacked(100)
-    assert probe == StreamFrame(sid, 0, b"hello world", False)
+    assert mgr.oldest_unacked(100) == StreamFrame(sid, 0, b"0123456789abcdef", False)
+
+    # With [5, 15) acked, oldest unacked stops at offset 5 instead of resending acked bytes.
+    mgr.on_frames_acked([StreamFrame(sid, 5, b"56789abcde", False)])
+    assert mgr.oldest_unacked(100) == StreamFrame(sid, 0, b"01234", False)
+
+    # Encoded frame budget is respected (ADR 0006): trimmed probe drops FIN.
+    mgr2 = StreamManager(True, Config())
+    sid2 = mgr2.open_stream()
+    mgr2.write(sid2, b"x" * 2000, fin=True)
+    mgr2.pop_frames(3000)
+    probe = mgr2.oldest_unacked(50)
+    assert probe is not None
+    assert encoded_size(probe) <= 50
+    assert probe.fin is False
 
 
 def test_stream03_rejected_new_stream_does_not_leak_phantom_entry() -> None:
@@ -77,17 +79,14 @@ def test_stream04_max_concurrent_streams_blocks_zero_byte_flood() -> None:
 def test_stream05_multi_stream_ooo_highest_offset_never_deadlocks() -> None:
     """STREAM-05 / ADR 0011: filling offset-0 gaps uses 0 extra window and drains all streams."""
     mgr = StreamManager(False, Config(stream_recv_window=1000, conn_recv_window=4000))
-    # 4 streams each lose [0, 200) and receive [200, 1000) -> 4 * 1000 = 4000 (window 100% full).
     for sid in (0, 4, 8, 12):
         mgr.on_stream_frame(StreamFrame(sid, 200, b"B" * 800, fin=True))
     assert mgr._total_window_used == 4000
     assert mgr.read_ready() == []
 
-    # A 5th stream trying to reserve beyond conn_recv_window is rejected upfront.
     with pytest.raises(ReceiveWindowExceeded):
         mgr.on_stream_frame(StreamFrame(16, 200, b"B" * 800, fin=True))
 
-    # Every missing offset-0 packet fits with 0 extra window and drains cleanly.
     for sid in (0, 4, 8, 12):
         mgr.on_stream_frame(StreamFrame(sid, 0, b"A" * 200, fin=False))
     ready = mgr.read_ready()
@@ -114,8 +113,8 @@ def test_stream06_pop_frames_respects_large_and_fin_only_budgets() -> None:
     assert len(encode_frames(frames)) == 4
 
 
-def test_stream07_resegmented_ack_clears_sent_spans_and_compacts_send_buffer() -> None:
-    """STREAM-07: re-segmented retransmits clear _sent and acked prefix compacts _data."""
+def test_stream07_resegmented_ack_clears_retransmit_and_compacts_send_buffer() -> None:
+    """STREAM-07: re-segmented retransmits clear retransmit state and acked prefix compacts."""
     mgr = StreamManager(True, Config())
     sid = mgr.open_stream()
     mgr.write(sid, b"x" * 1000, fin=True)
@@ -126,7 +125,7 @@ def test_stream07_resegmented_ack_clears_sent_spans_and_compacts_send_buffer() -
     part2 = mgr.pop_frames(600)
     mgr.on_frames_acked(part1)
     mgr.on_frames_acked(part2)
-    assert sid not in mgr._sent
+    assert not mgr._streams[sid].send.has_retransmit()
     assert mgr._streams[sid].send.is_finished()
     assert len(mgr._streams[sid].send._data) == 0
 
@@ -141,7 +140,7 @@ def test_stream08_validates_stream_ids_offsets_and_ignores_unknown_lost_acked() 
             mgr.on_stream_frame(StreamFrame(bad_id, 0, b"boom"))
 
     with pytest.raises(ProtocolError):
-        RecvStream(0, 1024).on_frame(-5, b"01234ABC", False)
+        mgr.on_stream_frame(StreamFrame(0, -5, b"01234ABC", False))
 
     mgr.on_frames_lost([StreamFrame(400, 0, b"abc", False)])
     mgr.on_frames_acked([StreamFrame(404, 0, b"abc", False)])
@@ -152,21 +151,18 @@ def test_stream08_validates_stream_ids_offsets_and_ignores_unknown_lost_acked() 
 
 def test_stream09_fragmented_ooo_segments_merge_accurately() -> None:
     """STREAM-09: bisect-based _store handles many fragmented OOO segments cleanly."""
-    recv = RecvStream(0, 20_000)
+    mgr = StreamManager(False, Config(stream_recv_window=20_000, conn_recv_window=20_000))
     for i in range(1, 2000):
-        recv.on_frame(i * 2, b"b", False)
-    assert recv.buffered_bytes() == 1999
-    assert recv.read() == (b"", False)
+        mgr.on_stream_frame(StreamFrame(0, i * 2, b"b", False))
+    assert mgr.read_ready() == []
 
-    # Fill all gaps with one contiguous chunk covering [0, 4000).
     expected = bytearray(4000)
     for i in range(4000):
         expected[i] = ord("b") if (i >= 2 and i % 2 == 0) else ord("a")
-    recv.on_frame(0, bytes(expected), True)
-    data, fin = recv.read()
-    assert data == bytes(expected)
-    assert fin is True
-    assert recv.buffered_bytes() == 0
+    mgr.on_stream_frame(StreamFrame(0, 0, bytes(expected), True))
+    ready = mgr.read_ready()
+    assert ready == [(0, bytes(expected), True)]
+    assert mgr._total_window_used == 0
 
 
 def test_stream10_evicts_finished_streams_past_max_concurrent_streams() -> None:
@@ -181,18 +177,15 @@ def test_stream10_evicts_finished_streams_past_max_concurrent_streams() -> None:
         assert ready == [(sid, f"msg-{i}".encode(), True)]
         assert sid not in mgr._streams
 
-    # Duplicate FIN for an evicted stream is accepted without re-delivering FIN.
     dup = StreamFrame(0, 0, b"msg-0", fin=True)
     mgr.check_frames([dup])
     mgr.on_stream_frame(dup)
     assert mgr.read_ready() == []
     assert 0 not in mgr._streams
 
-    # Conflicting late data past an evicted stream's final_size still raises ProtocolError.
     with pytest.raises(ProtocolError):
         mgr.check_frames([StreamFrame(0, 0, b"msg-0-extra", fin=True)])
 
-    # Replying on a receive-finished stream still works and evicts again once ACKed.
     mgr.write(0, b"reply", fin=True)
     assert 0 in mgr._streams
     sent = mgr.pop_frames(1200)

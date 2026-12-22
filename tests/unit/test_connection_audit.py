@@ -241,9 +241,14 @@ def test_conn08_close_size_cap_idle_code_rejected_and_prekey_flags() -> None:
     assert decode_packet(ack_pkts[0])[0].flags == FLAG_HANDSHAKE
     assert any(isinstance(f, AckFrame) for f in decode_frames(decode_packet(ack_pkts[0])[1]))
 
-    # Exact-fit FIN-only frame passes _fit_stream_frame.
-    fin_only = StreamFrame(0, 100, b"", fin=True)
-    assert Connection._fit_stream_frame(fin_only, 5) == fin_only
+    # Exact-fit FIN-only frame fits StreamManager.oldest_unacked(5) (offset=100 -> 2B varint).
+    c3 = Connection(True, Config(encrypt=False), random.Random(4), 0.0)
+    sid = c3.open_stream()
+    c3.send(sid, b"x" * 100, fin=True)
+    c3.streams.pop_frames(1200)
+    c3.streams.on_frames_acked([StreamFrame(sid, 0, b"x" * 100, fin=False)])
+    assert c3.streams.oldest_unacked(5) == StreamFrame(sid, 100, b"", fin=True)
+    assert c3.streams.oldest_unacked(4) is None
 
 
 def test_conn09_server_logs_key_installed_on_client_hello() -> None:

@@ -342,15 +342,14 @@ def best_qlog(results_root: Path) -> Path | None:
     return None if best is None else best[1]
 
 
-def plot_c3_cwnd(results_root: Path, out: Path) -> Path | None:
-    """The sawtooth: cwnd, ssthresh and bytes in flight over the whole run."""
-    path = best_qlog(results_root)
-    if path is None:
-        return None
+def plot_cwnd_qlog(qlog_path: Path, png_path: Path, *, title: str | None = None) -> Path:
+    """Plot ``metrics`` cwnd, ssthresh, and bytes_in_flight from one qlog file."""
     events = [
-        row for row in read_jsonl(path)
+        row for row in read_jsonl(qlog_path)
         if row.get("name") == "metrics" and "cwnd" in row.get("data", {})
     ]
+    if not events:
+        raise RuntimeError(f"no metrics events in {qlog_path}")
     start = float(events[0]["t"])
     times = [float(row["t"]) - start for row in events]
 
@@ -363,12 +362,20 @@ def plot_c3_cwnd(results_root: Path, out: Path) -> Path | None:
     axis.plot(times, series("cwnd"), label="cwnd", linewidth=1.8)
     axis.plot(times, series("ssthresh"), label="ssthresh", linewidth=1.2, linestyle="--")
     axis.plot(times, series("bytes_in_flight"), label="bytes_in_flight", linewidth=1.0, alpha=0.8)
-    axis.set_title(f"Congestion window over time ({path.name})")
+    axis.set_title(title or f"Congestion window over time ({qlog_path.name})")
     axis.set_xlabel("time since the first metrics sample (s)")
     axis.set_ylabel("bytes")
     axis.grid(True, alpha=0.3)
     axis.legend()
-    return _save(figure, out / "c3_cwnd.png")
+    return _save(figure, png_path)
+
+
+def plot_c3_cwnd(results_root: Path, out: Path) -> Path | None:
+    """The sawtooth: cwnd, ssthresh and bytes in flight over the whole run."""
+    path = best_qlog(results_root)
+    if path is None:
+        return None
+    return plot_cwnd_qlog(path, out / "c3_cwnd.png")
 
 
 # ---------------------------------------------------------------------------

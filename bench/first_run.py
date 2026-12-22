@@ -4,16 +4,7 @@ Run as root (the netem namespaces need it)::
 
     sudo -E .venv/bin/python bench/first_run.py
 
-The script creates the two namespaces with ``tools/netem/setup_ns.sh 50 1 20``,
-runs one 4 MiB QUIC-lite transfer (client in ``qa``, server in ``qb``) and one
-TCP single-mux transfer in the same setup, then writes:
-
-- ``bench/results/first_run/quic.qlog``       client qlog (JSON lines)
-- ``bench/results/first_run/tcp_timings.json`` per-message write/deliver times
-- ``bench/results/first_run/summary.json``     goodput, versions, tc commands
-- ``bench/results/first_run/c3_cwnd.png``      cwnd and bytes_in_flight (C3)
-
-Use ``--plot-only`` to rebuild the PNG from an existing qlog without root.
+Use ``--plot-only`` to rebuild the C3 PNG from an existing qlog without root.
 """
 from __future__ import annotations
 
@@ -32,10 +23,23 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from bench.env import (  # noqa: E402
+    RunConfig,
+    build_child_command,
+    read_json,
+    run_cmd,
+    setup_namespaces,
+    teardown_namespaces,
+    terminate_process,
+    wait_for_file,
+    write_json,
+)
+from bench.plot import plot_cwnd_qlog  # noqa: E402
 from quiclite.core.interfaces import Closed, StreamData  # noqa: E402
 from quiclite.io.api import connect, serve  # noqa: E402
-from tools.qlog_sink import QlogFile, read_qlog  # noqa: E402
-from tools.tcp_baseline import single_mux  # noqa: E402
+from tools.qlog_sink import QlogFile  # noqa: E402
+from tools.tcp_baseline import run_client as tcp_run_client  # noqa: E402
+from tools.tcp_baseline import run_server as tcp_run_server  # noqa: E402
 
 RESULTS = REPO_ROOT / "bench" / "results" / "first_run"
 
@@ -43,11 +47,8 @@ BYTES = 4 * 1024 * 1024
 RTT_MS = 50
 LOSS_PERCENT = 1
 RATE_MBIT = 20
-CLIENT_IP = "10.99.0.1"
-SERVER_IP = "10.99.0.2"
-QUIC_PORT = 4433
+CFG = RunConfig(loopback=False, transfer_timeout=120.0, port=4433)
 TCP_PORT = 9443
-TRANSFER_TIMEOUT = 120.0
 TCP_MESSAGE = 65536
 TCP_MESSAGES = BYTES // TCP_MESSAGE
 TCP_INTERVAL = 0.001
@@ -62,46 +63,16 @@ PNG_PATH = RESULTS / "c3_cwnd.png"
 NETEM_LOG = RESULTS / "netem_setup.txt"
 
 
-def _run(cmd: list[str], *, check: bool = True) -> subprocess.CompletedProcess[str]:
-    """Run ``cmd`` from the repository root and return the completed process."""
-    return subprocess.run(
-        cmd, cwd=REPO_ROOT, text=True, capture_output=True, check=check
-    )
-
-
-def _write_json(path: Path, value: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
-
-
-def _read_json(path: Path) -> Any:
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
-def _wait_for(path: Path, timeout: float = 15.0) -> None:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if path.exists():
-            return
-        time.sleep(0.05)
-    raise TimeoutError(f"timed out waiting for {path}")
-
-
-# ---------------------------------------------------------------------------
-# Child processes: one server or client role, run inside its namespace.
-# ---------------------------------------------------------------------------
-
-
 async def _quic_server() -> None:
-    server = await serve((SERVER_IP, QUIC_PORT))
-    _write_json(RESULTS / "quic_server_ready.json", {"port": QUIC_PORT})
+    server = await serve((CFG.server_ip, CFG.port))
+    write_json(RESULTS / "quic_server_ready.json", {"port": CFG.port})
     connection = await server.accept()
     try:
         received = 0
         first = None
         last = None
         while True:
-            event = await asyncio.wait_for(connection.recv_event(), TRANSFER_TIMEOUT)
+            event = await asyncio.wait_for(connection.recv_event(), CFG.transfer_timeout)
             if isinstance(event, StreamData):
                 now = time.perf_counter()
                 if event.data and first is None:
@@ -112,35 +83,30 @@ async def _quic_server() -> None:
                     break
             elif isinstance(event, Closed):
                 raise RuntimeError(f"connection closed during transfer: {event.reason}")
-        # Tell the client the payload is safely here before it closes.
         done_stream = connection.open_stream()
         connection.send(done_stream, b"done", fin=True)
         await asyncio.sleep(0.2)
-        _write_json(
-            QUIC_SERVER_JSON,
-            {"bytes": received, "t_first": first, "t_end": last},
-        )
+        write_json(QUIC_SERVER_JSON, {"bytes": received, "t_first": first, "t_end": last})
     finally:
         await server.close()
 
 
 async def _quic_client() -> None:
-    client = await connect((SERVER_IP, QUIC_PORT))
+    client = await connect((CFG.server_ip, CFG.port))
     sink = QlogFile(QLOG_PATH)
     client.conn.qlog = sink
     try:
         stream_id = client.open_stream()
-        payload = b"x" * BYTES
         t_start = time.perf_counter()
-        client.send(stream_id, payload, fin=True)
+        client.send(stream_id, b"x" * BYTES, fin=True)
         while True:
-            event = await asyncio.wait_for(client.recv_event(), TRANSFER_TIMEOUT)
+            event = await asyncio.wait_for(client.recv_event(), CFG.transfer_timeout)
             if isinstance(event, StreamData) and event.data == b"done":
                 break
             if isinstance(event, Closed):
                 raise RuntimeError(f"connection closed during transfer: {event.reason}")
         t_done = time.perf_counter()
-        _write_json(QUIC_CLIENT_JSON, {"bytes": BYTES, "t_start": t_start, "t_end": t_done})
+        write_json(QUIC_CLIENT_JSON, {"bytes": BYTES, "t_start": t_start, "t_end": t_done})
     finally:
         try:
             await client.close()
@@ -149,96 +115,44 @@ async def _quic_client() -> None:
 
 
 async def _tcp_server() -> None:
-    server = await single_mux.run_server(TCP_PORT, host=SERVER_IP)
-    _write_json(RESULTS / "tcp_server_ready.json", {"port": server.port})
+    server = await tcp_run_server(TCP_PORT, host=CFG.server_ip)
+    write_json(RESULTS / "tcp_server_ready.json", {"port": server.port})
     try:
-        await asyncio.sleep(TRANSFER_TIMEOUT)
+        await asyncio.sleep(CFG.transfer_timeout)
     finally:
         await server.close()
 
 
 async def _tcp_client() -> None:
-    timings = await single_mux.run_client(
+    timings = await tcp_run_client(
         TCP_PORT,
         streams=1,
         message_size=TCP_MESSAGE,
         interval=TCP_INTERVAL,
         duration=TCP_DURATION,
-        host=SERVER_IP,
+        host=CFG.server_ip,
     )
-    _write_json(TCP_TIMINGS_JSON, timings)
-
-
-# ---------------------------------------------------------------------------
-# Plotting
-# ---------------------------------------------------------------------------
+    write_json(TCP_TIMINGS_JSON, timings)
 
 
 def plot_cwnd(qlog_path: Path, png_path: Path) -> None:
-    """Plot ``metrics`` cwnd and bytes_in_flight versus time into a PNG."""
-    import matplotlib
-
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-
-    events = [
-        event
-        for event in read_qlog(qlog_path)
-        if event.get("name") == "metrics" and "cwnd" in event.get("data", {})
-    ]
-    if not events:
-        raise RuntimeError(f"no metrics events in {qlog_path}")
-    start = events[0]["t"]
-    times = [event["t"] - start for event in events]
-    cwnd = [event["data"]["cwnd"] for event in events]
-    in_flight = [event["data"]["bytes_in_flight"] for event in events]
-
-    figure, axis = plt.subplots(figsize=(9, 4.5))
-    axis.plot(times, cwnd, label="cwnd", linewidth=1.8)
-    axis.plot(times, in_flight, label="bytes_in_flight", linewidth=1.0, alpha=0.8)
-    axis.set_xlabel("time since first metric (s)")
-    axis.set_ylabel("bytes")
-    axis.set_title("QUIC-lite C3: 20 Mbit/s, 50 ms RTT, 1 % loss")
-    axis.grid(True, alpha=0.3)
-    axis.legend()
-    figure.tight_layout()
-    png_path.parent.mkdir(parents=True, exist_ok=True)
-    figure.savefig(png_path, dpi=120)
-    plt.close(figure)
-
-
-# ---------------------------------------------------------------------------
-# Orchestration
-# ---------------------------------------------------------------------------
-
-
-def _setup_namespaces() -> list[str]:
-    existing = _run(["ip", "netns", "list"], check=False).stdout
-    if any(line.split() and line.split()[0] in {"qa", "qb"} for line in existing.splitlines()):
-        _run(["bash", "tools/netem/teardown.sh"], check=False)
-    setup = _run(
-        ["bash", "tools/netem/setup_ns.sh", str(RTT_MS), str(LOSS_PERCENT), str(RATE_MBIT)]
+    """Plot ``metrics`` cwnd, ssthresh, and bytes_in_flight versus time into a PNG."""
+    plot_cwnd_qlog(
+        qlog_path, png_path, title="QUIC-lite C3: 20 Mbit/s, 50 ms RTT, 1 % loss"
     )
-    NETEM_LOG.write_text(setup.stdout + setup.stderr, encoding="utf-8")
-    return [
-        line.removeprefix("+ ").strip()
-        for line in setup.stdout.splitlines()
-        if line.startswith("+ ") and " tc " in line
-    ]
 
 
 def _child(namespace: str, *args: str) -> subprocess.Popen[str]:
+    cmd = build_child_command(
+        Path(__file__), list(args), namespace=namespace, core=None, cfg=CFG
+    )
     return subprocess.Popen(
-        ["ip", "netns", "exec", namespace, sys.executable, str(Path(__file__)), *args],
-        cwd=REPO_ROOT,
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
+        cmd, cwd=REPO_ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
     )
 
 
 def _finish(process: subprocess.Popen[str]) -> str:
-    output = process.communicate(timeout=TRANSFER_TIMEOUT + 30)[0]
+    output = process.communicate(timeout=CFG.transfer_timeout + 30)[0]
     if process.returncode != 0:
         raise RuntimeError(f"{process.args} failed:\n{output}")
     return output
@@ -249,12 +163,9 @@ def _run_quic() -> None:
         path.unlink(missing_ok=True)
     server = _child("qb", "--server")
     try:
-        _wait_for(RESULTS / "quic_server_ready.json")
+        wait_for_file(RESULTS / "quic_server_ready.json")
         client = _child("qa", "--client")
-        try:
-            _finish(client)
-        finally:
-            pass
+        _finish(client)
     finally:
         _finish(server)
 
@@ -263,19 +174,18 @@ def _run_tcp() -> None:
     TCP_TIMINGS_JSON.unlink(missing_ok=True)
     server = _child("qb", "--tcp-server")
     try:
-        _wait_for(RESULTS / "tcp_server_ready.json")
+        wait_for_file(RESULTS / "tcp_server_ready.json")
         client = _child("qa", "--tcp-client")
         _finish(client)
     finally:
-        server.terminate()
-        server.communicate(timeout=10)
+        terminate_process(server, timeout=10.0)
 
 
 def _goodput(summary: dict[str, Any]) -> None:
-    quic_server = _read_json(QUIC_SERVER_JSON)
-    quic_client = _read_json(QUIC_CLIENT_JSON)
+    quic_server = read_json(QUIC_SERVER_JSON)
+    quic_client = read_json(QUIC_CLIENT_JSON)
     quic_elapsed = quic_server["t_end"] - quic_client["t_start"]
-    timings = _read_json(TCP_TIMINGS_JSON)
+    timings = read_json(TCP_TIMINGS_JSON)
     first_write = min(row[1] for row in timings)
     last_deliver = max(row[2] for row in timings)
     tcp_elapsed = last_deliver - first_write
@@ -327,7 +237,6 @@ def main() -> int:
         print("This benchmark needs Linux netem namespaces, which Windows does not have.")
         print("Run it under WSL2: sudo -E python bench/first_run.py")
         return 2
-
     if os.geteuid() != 0:
         print("This benchmark needs root for the qa/qb netem namespaces.")
         print("Run: sudo -E .venv/bin/python bench/first_run.py")
@@ -343,18 +252,18 @@ def main() -> int:
         },
         "kernel": platform.release(),
         "python": platform.python_version(),
-        "commit": _run(["git", "rev-parse", "HEAD"]).stdout.strip(),
+        "commit": run_cmd(["git", "rev-parse", "HEAD"]).stdout.strip(),
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
     try:
-        summary["tc_commands"] = _setup_namespaces()
+        summary["tc_commands"] = setup_namespaces(RTT_MS, LOSS_PERCENT, RATE_MBIT, NETEM_LOG)
         _run_quic()
         plot_cwnd(QLOG_PATH, PNG_PATH)
         _run_tcp()
         _goodput(summary)
-        _write_json(SUMMARY_JSON, summary)
+        write_json(SUMMARY_JSON, summary)
     finally:
-        _run(["bash", "tools/netem/teardown.sh"], check=False)
+        teardown_namespaces()
 
     print(json.dumps(summary, indent=2))
     print(f"wrote {SUMMARY_JSON}")

@@ -56,35 +56,27 @@ def test_real_mode_loopback_h4_runs_both_quiclite_and_tcp_single(tmp_path: Path)
 
 
 def test_real_mode_loopback_quiclite_drop_hook_and_tcp_parallel(tmp_path: Path) -> None:
-    """BENCH-02: _real_run executes DropHook on QUIC-lite and dispatches tcp_parallel."""
-    bench_run.LOOPBACK = True
-    bench_run.CLIENT_IP = bench_run.SERVER_IP = "127.0.0.1"
-    bench_run.TRANSFER_TIMEOUT = 15.0
-    try:
-        scenario = {
-            "id": "T1",
-            "messages_per_stream": 6,
-            "message_bytes": 1024,
-            "interval_ms": 10,
-            "drop_at_s": 0.02,
-            "drop_stream": 0,
-        }
-        quic_cell = {"transport": "quiclite", "loss_percent": 0, "rtt_ms": 50, "streams": 2}
-        latencies, info = bench_run._real_run(scenario, quic_cell, 1, tmp_path, "T1-quic", 0)
-        assert info["finished"] is True
-        assert len(latencies) == 12
-        assert info["drop"] is not None
-        assert info["drop"]["dropped_pn"] is not None
+    """BENCH-02: _real_run uses RunConfig (no globals) for DropHook QUIC-lite & tcp_parallel."""
+    cfg = bench_run.RunConfig(loopback=True, transfer_timeout=15.0)
+    scenario = {
+        "id": "T1",
+        "messages_per_stream": 6,
+        "message_bytes": 1024,
+        "interval_ms": 10,
+        "drop_at_s": 0.02,
+        "drop_stream": 0,
+    }
+    quic_cell = {"transport": "quiclite", "loss_percent": 0, "rtt_ms": 50, "streams": 2}
+    latencies, info = bench_run._real_run(scenario, quic_cell, 1, tmp_path, "T1-quic", 0, cfg)
+    assert info["finished"] is True
+    assert len(latencies) == 12
+    assert info["drop"] is not None
+    assert info["drop"]["dropped_pn"] is not None
 
-        tcp_cell = {"transport": "tcp_parallel", "loss_percent": 0, "rtt_ms": 50, "streams": 2}
-        tcp_lat, tcp_info = bench_run._real_run(scenario, tcp_cell, 1, tmp_path, "T1-tcpp", 0)
-        assert tcp_info["finished"] is True
-        assert len(tcp_lat) == 12
-    finally:
-        bench_run.LOOPBACK = False
-        bench_run.CLIENT_IP = "10.99.0.1"
-        bench_run.SERVER_IP = "10.99.0.2"
-        bench_run.TRANSFER_TIMEOUT = 300.0
+    tcp_cell = {"transport": "tcp_parallel", "loss_percent": 0, "rtt_ms": 50, "streams": 2}
+    tcp_lat, tcp_info = bench_run._real_run(scenario, tcp_cell, 1, tmp_path, "T1-tcpp", 0, cfg)
+    assert tcp_info["finished"] is True
+    assert len(tcp_lat) == 12
 
 
 def test_sim_run_schedules_all_streams_per_tick_and_records_delivery_times() -> None:

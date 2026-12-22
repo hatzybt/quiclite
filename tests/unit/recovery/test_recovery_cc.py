@@ -38,7 +38,7 @@ def test_loss_reduces_cwnd_once_per_flight() -> None:
     assert [packet.pn for packet in result.lost] == [0, 1, 2, 3, 4, 5, 6]
     assert recovery.cwnd == 6600
     assert recovery.ssthresh == 6600
-    assert recovery._cc.recovery_start_time == 1.0
+    assert recovery.recovery_start_time == 1.0
 
     # pn 7 and 8 were also sent before recovery_start_time. Declaring them lost
     # later must not cut the window a second time for the same flight.
@@ -62,4 +62,4 @@ def test_loss_of_a_packet_sent_after_recovery_cuts_again() -> None:
     # Ack grew 6600 -> 6818 in congestion avoidance; the new flight then halves it.
     assert recovery.cwnd == 6818 // 2
     assert recovery.ssthresh == 6818 // 2
-    assert recovery._cc.recovery_start_time == 3.0
+    assert recovery.recovery_start_time == 3.0

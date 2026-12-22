@@ -18,7 +18,6 @@ from quiclite.core.interfaces import (
     StreamData,
 )
 from quiclite.core.recovery import Recovery
-from quiclite.core.recovery.loss import K_PACKET_THRESHOLD
 from quiclite.core.streams import StreamManager
 from quiclite.wire.errors import (
     ERR_IDLE_TIMEOUT,
@@ -216,7 +215,7 @@ class Connection:
         if isinstance(frame, StreamFrame):
             self.streams.on_stream_frame(frame)
         elif isinstance(frame, AckFrame):
-            max_sent_pn = max(self.pn - 1, self.recovery._largest_sent_pn)
+            max_sent_pn = max(self.pn - 1, self.recovery.largest_sent_pn)
             if frame.largest > max_sent_pn:
                 raise ProtocolError(
                     f"ACK largest {frame.largest} exceeds largest sent pn {max_sent_pn}"
@@ -248,16 +247,6 @@ class Connection:
         # PaddingFrame needs no work.
         return None
 
-    def _loss_reason(self, pn: int) -> str:
-        """qlog reason for one lost packet (03 section 6 step 5, spec 02 qlog table).
-
-        Same condition the loss detector uses: three newer packets acked means the
-        packet threshold fired, otherwise the packet sat in flight for ``loss_delay``.
-        """
-        if self.recovery.largest_acked - pn >= K_PACKET_THRESHOLD:
-            return "packet_threshold"
-        return "time_threshold"
-
     def _route_lost(self, lost: Sequence[SentPacket], now: float | None = None) -> None:
         """Tell streams about lost frames and re-queue lost CRYPTO (03 section 4 step 6).
 
@@ -266,7 +255,7 @@ class Connection:
         """
         when = self._last_activity if now is None else now
         for packet in lost:
-            reason = self._loss_reason(packet.pn)
+            reason = self.recovery.loss_reason(packet.pn)
             self._qlog(when, "packet_lost", {"pn": packet.pn, "reason": reason})
             self.streams.on_frames_lost(packet.frames)
             for lost_frame in packet.frames:
@@ -462,16 +451,14 @@ class Connection:
             return [datagram]
 
         out: list[bytes] = []
-        probes_left = 2 if self.recovery.probe_needed else 0
         for _ in range(_MAX_PACKETS_PER_CALL):
-            packet = self._build_next_datagram(now, probes_left)
+            probing = self.recovery.probe_needed
+            packet = self._build_next_datagram(now, 1 if probing else 0)
             if packet is None:
                 break
             out.append(packet)
-            if probes_left > 0:
-                probes_left -= 1
-        if probes_left == 0:
-            self.recovery.probe_needed = False
+            if probing:
+                self.recovery.consume_probe()
         return out
 
     def _budget_left(self, frames: Sequence[Frame], flags: int) -> int:

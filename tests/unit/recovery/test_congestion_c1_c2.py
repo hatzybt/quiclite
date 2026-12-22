@@ -30,13 +30,13 @@ def _enter_congestion_avoidance() -> Recovery:
     # Ack the newest packet: pns 0..6 are packet-threshold lost, so the first
     # flight halves the window once and switches NewReno into congestion avoidance.
     recovery.on_ack_received(_ack(9, 9), now=0.05)
-    assert recovery._cc.cwnd == 6600
-    assert recovery._cc.ssthresh == 6600
+    assert recovery.cwnd == 6600
+    assert recovery.ssthresh == 6600
 
     # pns 7 and 8 were still waiting. Losing them later is the same flight and
     # must not cut the window a second time.
     recovery.detect_lost(now=0.2)
-    assert recovery._cc.cwnd == 6600
+    assert recovery.cwnd == 6600
     return recovery
 
 
@@ -45,7 +45,7 @@ def test_c1_slow_start_doubles_cwnd_each_rtt() -> None:
     next_pn = 0
 
     for round_index in range(5):
-        cwnd_before = recovery._cc.cwnd
+        cwnd_before = recovery.cwnd
         packets_this_round = cwnd_before // PACKET
         pns = list(range(next_pn, next_pn + packets_this_round))
         next_pn += packets_this_round
@@ -56,7 +56,7 @@ def test_c1_slow_start_doubles_cwnd_each_rtt() -> None:
 
         # C1 is loss-free until the first loss; this scenario must not lose any.
         assert result.lost == []
-        ratio = recovery._cc.cwnd / cwnd_before
+        ratio = recovery.cwnd / cwnd_before
         assert 1.8 <= ratio <= 2.2
 
 
@@ -68,12 +68,12 @@ def test_c2_single_loss_in_congestion_avoidance_halves_cwnd() -> None:
     recovery.on_ack_received(_ack(11, 11), now=1.05)
 
     # Capture the window just before the loss event (after the ACK grew it).
-    cwnd_before = recovery._cc.cwnd
+    cwnd_before = recovery.cwnd
     lost = recovery.on_timeout(now=1.06)
 
     assert [packet.pn for packet in lost] == [10]
-    assert recovery._cc.ssthresh == cwnd_before // 2
-    assert recovery._cc.cwnd == recovery._cc.ssthresh
+    assert recovery.ssthresh == cwnd_before // 2
+    assert recovery.cwnd == recovery.ssthresh
 
 
 def test_c2_five_losses_in_one_flight_cause_one_reduction() -> None:
@@ -82,19 +82,19 @@ def test_c2_five_losses_in_one_flight_cause_one_reduction() -> None:
     # Send pns 10..17 as one flight, then ack pn 17. The packets pn 10..14 are
     # three or more behind the largest ack, so exactly five are declared lost.
     _send(recovery, list(range(10, 18)), now=1.0)
-    cwnd_after_ack = recovery._cc.cwnd + PACKET * PACKET // recovery._cc.cwnd
+    cwnd_after_ack = recovery.cwnd + PACKET * PACKET // recovery.cwnd
 
     result = recovery.on_ack_received(_ack(17, 17), now=1.05)
 
     assert [packet.pn for packet in result.lost] == [10, 11, 12, 13, 14]
-    assert recovery._cc.ssthresh == cwnd_after_ack // 2
-    assert recovery._cc.cwnd == cwnd_after_ack // 2
+    assert recovery.ssthresh == cwnd_after_ack // 2
+    assert recovery.cwnd == cwnd_after_ack // 2
 
     # pns 15 and 16 also belong to the same flight. Losing them later must not
     # halve the window again: one flight, one reduction.
-    cwnd_after_reduction = recovery._cc.cwnd
+    cwnd_after_reduction = recovery.cwnd
     later_losses = recovery.detect_lost(now=1.2)
 
     assert [packet.pn for packet in later_losses] == [15, 16]
-    assert recovery._cc.cwnd == cwnd_after_reduction
-    assert recovery._cc.ssthresh == cwnd_after_ack // 2
+    assert recovery.cwnd == cwnd_after_reduction
+    assert recovery.ssthresh == cwnd_after_ack // 2

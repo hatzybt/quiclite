@@ -88,7 +88,7 @@ def test_tail_loss_pto_interval_and_backoff_then_completes() -> None:
     recovery = client.recovery
     base = (
         recovery.smoothed_rtt
-        + max(4 * recovery._rtt.rttvar, K_GRANULARITY)
+        + max(4 * recovery.rttvar, K_GRANULARITY)
         + client.config.max_ack_delay
     )
     last_send = recovery.last_ack_eliciting_time

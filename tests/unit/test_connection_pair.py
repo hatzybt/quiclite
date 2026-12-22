@@ -221,13 +221,25 @@ def test_lost_stream_frame_is_retransmitted_after_a_later_ack() -> None:
 # ------------------------------------------------------------- step 3: PTO probes
 
 
+def _fire_pto(conn: Connection, now: float) -> float:
+    """Arm a real PTO timeout via Recovery (tracking an unacked PING if idle)."""
+    if conn.recovery.next_timeout() is None:
+        conn.recovery.on_packet_sent(conn.pn, now, 32, True, [PingFrame()])
+        conn.pn += 1
+    deadline = conn.recovery.next_timeout()
+    assert deadline is not None
+    conn.handle_timeout(deadline)
+    assert conn.recovery.probe_needed is True
+    return deadline
+
+
 def test_probe_sends_two_packets_then_clears_the_flag() -> None:
     """03 section 3 step e and ADR-0001 item 11: two ack-eliciting probes, then done."""
     client, server = _pair()
     _, _, now = _run_until_handshake(client, server)
 
-    client.recovery.probe_needed = True
-    datagrams = client.datagrams_to_send(now + STEP)
+    pto = _fire_pto(client, now + STEP)
+    datagrams = client.datagrams_to_send(pto)
 
     assert len(datagrams) == 2
     for datagram in datagrams:
@@ -237,7 +249,7 @@ def test_probe_sends_two_packets_then_clears_the_flag() -> None:
         assert PingFrame() in frames  # nothing to repeat, so a PING
         assert any(is_ack_eliciting(frame) for frame in frames)
     assert client.recovery.probe_needed is False
-    assert client.datagrams_to_send(now + 2 * STEP) == []  # no third probe
+    assert client.datagrams_to_send(pto + STEP) == []  # no third probe
 
 
 def test_probe_before_the_handshake_resends_the_client_hello() -> None:
@@ -246,8 +258,8 @@ def test_probe_before_the_handshake_resends_the_client_hello() -> None:
     client.datagrams_to_send(STEP)  # send (and drop) the first ClientHello
     assert client.crypto_queue == []
 
-    client.recovery.probe_needed = True
-    datagrams = client.datagrams_to_send(2 * STEP)
+    pto = _fire_pto(client, 2 * STEP)
+    datagrams = client.datagrams_to_send(pto)
 
     assert len(datagrams) == 2
     for datagram in datagrams:
@@ -265,8 +277,8 @@ def test_probe_repeats_waiting_stream_data_before_a_ping() -> None:
     _, _, now = _run_until_handshake(client, server)
 
     client.send(0, b"again")
-    client.recovery.probe_needed = True
-    datagrams = client.datagrams_to_send(now + STEP)
+    pto = _fire_pto(client, now + STEP)
+    datagrams = client.datagrams_to_send(pto)
 
     assert len(datagrams) == 2
     first, second = (_frames_of([datagram]) for datagram in datagrams)
@@ -281,10 +293,10 @@ def test_probe_repeats_waiting_stream_data_before_a_ping() -> None:
 
     # Once all stream data is delivered and acknowledged, a PTO probe falls back to PING.
     for datagram in datagrams:
-        server.receive_datagram(datagram, now + STEP)
-    _, _, now = _run_rounds(client, server, 3, now + STEP)
-    client.recovery.probe_needed = True
-    ping_probes = client.datagrams_to_send(now + STEP)
+        server.receive_datagram(datagram, pto)
+    _, _, now = _run_rounds(client, server, 3, pto)
+    pto2 = _fire_pto(client, now + STEP)
+    ping_probes = client.datagrams_to_send(pto2)
     assert len(ping_probes) == 2
     assert all(PingFrame() in _frames_of([d]) for d in ping_probes)
 
@@ -314,8 +326,8 @@ def test_a_tail_probe_never_exceeds_the_max_datagram_size() -> None:
     assert all(len(datagram) <= client.config.max_datagram_size for datagram in datagrams)
     assert client.datagrams_to_send(now + 2 * STEP) == []  # everything left is in flight
 
-    client.recovery.probe_needed = True
-    probes = client.datagrams_to_send(now + 3 * STEP)
+    pto = _fire_pto(client, now + 3 * STEP)
+    probes = client.datagrams_to_send(pto)
 
     assert len(probes) == 2
     for datagram in probes:

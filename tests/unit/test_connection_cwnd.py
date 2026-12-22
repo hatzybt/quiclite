@@ -77,8 +77,10 @@ def test_probe_is_sent_even_when_the_window_is_full() -> None:
     assert len(_stream_packets(first)) == 10
     assert client.recovery.can_send(1200) is False
 
-    client.recovery.probe_needed = True
-    probes = client.datagrams_to_send(0.01)
+    pto = client.recovery.next_timeout()
+    assert pto is not None
+    client.handle_timeout(pto)
+    probes = client.datagrams_to_send(pto)
 
     assert _stream_packets(probes), "a PTO probe must bypass the full window"
 

@@ -5,8 +5,6 @@ import pytest
 
 from quiclite.core.interfaces import Config, SentPacket
 from quiclite.core.recovery.loss import Recovery
-from quiclite.core.recovery.newreno import NewReno
-from quiclite.core.recovery.rtt import RttEstimator
 from quiclite.wire.frames import AckFrame
 
 
@@ -71,22 +69,25 @@ def test_recv04_on_timeout_idle_or_early_does_not_fire_spurious_pto() -> None:
 
 def test_recv05_negative_rtt_and_negative_ack_delay_clamped() -> None:
     """RECV-05: negative RTT samples are ignored and negative ack_delay clamped to 0."""
-    rtt = RttEstimator()
-    rtt.update(-0.5, 0.0, 0.025)
-    assert rtt.has_sample is False
-    assert rtt.smoothed_rtt == pytest.approx(0.333)
+    rec = Recovery(Config(max_ack_delay=0.025))
+    rec.on_packet_sent(0, now=1.0, size=1200, ack_eliciting=True, frames=[])
+    rec.on_ack_received(AckFrame(0, 0, ((0, 0),)), now=0.5)  # negative RTT (-0.5)
+    assert rec.has_rtt_sample is False
+    assert rec.smoothed_rtt == pytest.approx(0.333)
 
-    rtt.update(0.10, 0.0, 0.025)
-    rtt.update(0.10, -10.0, 0.025)
-    assert rtt.smoothed_rtt == pytest.approx(0.10)
-    assert rtt.min_rtt == pytest.approx(0.10)
+    rec.on_packet_sent(1, now=1.0, size=1200, ack_eliciting=True, frames=[])
+    rec.on_ack_received(AckFrame(1, 0, ((1, 1),)), now=1.10)
+    rec.on_packet_sent(2, now=1.2, size=1200, ack_eliciting=True, frames=[])
+    rec.on_ack_received(AckFrame(2, -10_000_000, ((2, 2),)), now=1.30)
+    assert rec.smoothed_rtt == pytest.approx(0.10)
+    assert rec.min_rtt == pytest.approx(0.10)
 
 
 def test_recv06_config_max_datagram_size_and_initial_cwnd_honored() -> None:
-    """RECV-06: Recovery and NewReno use Config.max_datagram_size and initial_cwnd_packets."""
+    """RECV-06: Recovery uses Config.max_datagram_size and initial_cwnd_packets."""
     recovery = Recovery(Config(max_datagram_size=1400, initial_cwnd_packets=20))
     assert recovery.cwnd == 28_000
-    assert recovery._cc.min_cwnd == 2800
+    assert recovery.min_cwnd == 2800
 
 
 def test_recv07_duplicate_pn_does_not_leak_bytes_in_flight() -> None:
@@ -143,10 +144,10 @@ def test_recv02_true_newreno_halving_and_no_cwnd_increase_on_loss() -> None:
 
 
 def test_recv10_newreno_ignores_non_in_flight_lost_packets() -> None:
-    """RECV-10: NewReno.on_packets_lost ignores packets with in_flight=False."""
-    cc = NewReno()
-    before = cc.cwnd
-    cc.on_packets_lost(
+    """RECV-10: loss accounting ignores packets with in_flight=False."""
+    rec = Recovery(Config())
+    before = rec.cwnd
+    rec._cc_on_lost(
         [
             SentPacket(
                 pn=0, time_sent=0.0, size=1200, ack_eliciting=False, frames=[], in_flight=False
@@ -154,5 +155,5 @@ def test_recv10_newreno_ignores_non_in_flight_lost_packets() -> None:
         ],
         now=0.1,
     )
-    assert cc.cwnd == before
-    assert cc.recovery_start_time is None
+    assert rec.cwnd == before
+    assert rec.recovery_start_time is None

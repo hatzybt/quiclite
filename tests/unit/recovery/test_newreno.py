@@ -1,116 +1,134 @@
-"""Unit tests for NewReno congestion control (owner C, task C-W4-01)."""
+"""Unit tests for NewReno congestion control through Recovery (owner C, task C-W4-01)."""
 from __future__ import annotations
 
-from quiclite.core.interfaces import SentPacket
-from quiclite.core.recovery.newreno import NewReno
+from quiclite.core.interfaces import Config
+from quiclite.core.recovery import Recovery
+from quiclite.wire.frames import AckFrame
 
 
-def _packet(
-    pn: int = 0,
-    size: int = 1200,
-    time_sent: float = 0.0,
-    in_flight: bool = True,
-) -> SentPacket:
-    return SentPacket(
-        pn=pn,
-        time_sent=time_sent,
-        size=size,
-        ack_eliciting=True,
-        frames=[],
-        in_flight=in_flight,
-    )
+def _send(rec: Recovery, pn: int, size: int = 1200, now: float = 0.0) -> None:
+    rec.on_packet_sent(pn, now=now, size=size, ack_eliciting=True, frames=[])
+
+
+def _ack(rec: Recovery, pn: int, now: float) -> None:
+    rec.on_ack_received(AckFrame(pn, 0, ((pn, pn),)), now=now)
 
 
 def test_starts_with_initial_window() -> None:
-    reno = NewReno()
-    assert reno.cwnd == 12000
-    assert reno.ssthresh == float("inf")
-    assert reno.recovery_start_time is None
+    rec = Recovery(Config())
+    assert rec.cwnd == 12000
+    assert rec.ssthresh == float("inf")
+    assert rec.recovery_start_time is None
 
 
 def test_slow_start_adds_acked_bytes() -> None:
-    reno = NewReno()
-    reno.on_packets_acked([_packet(size=1200)], now=0.1)
-    assert reno.cwnd == 13200
+    rec = Recovery(Config())
+    _send(rec, 0, size=1200, now=0.0)
+    _ack(rec, 0, now=0.1)
+    assert rec.cwnd == 13200
 
-    reno.on_packets_acked([_packet(pn=1, size=1200)], now=0.2)
-    assert reno.cwnd == 14400
+    _send(rec, 1, size=1200, now=0.1)
+    _ack(rec, 1, now=0.2)
+    assert rec.cwnd == 14400
 
 
 def test_congestion_avoidance_adds_max_datagram_times_size_over_cwnd() -> None:
-    reno = NewReno()
-    reno.ssthresh = 1000.0  # now cwnd >= ssthresh, so we are in congestion avoidance
+    rec = Recovery(Config())
+    rec.ssthresh = 1000.0  # cwnd >= ssthresh -> congestion avoidance
 
-    reno.on_packets_acked([_packet(size=1000)], now=0.1)
-    assert reno.cwnd == 12000 + 1200 * 1000 // 12000  # +100
+    _send(rec, 0, size=1000, now=0.0)
+    _ack(rec, 0, now=0.1)
+    assert rec.cwnd == 12000 + 1200 * 1000 // 12000
 
-    reno.on_packets_acked([_packet(pn=1, size=1200)], now=0.2)
-    assert reno.cwnd == 12100 + 1200 * 1200 // 12100
+    _send(rec, 1, size=1200, now=0.1)
+    _ack(rec, 1, now=0.2)
+    assert rec.cwnd == 12100 + 1200 * 1200 // 12100
 
 
-def test_acks_of_packets_not_in_flight_do_not_grow_cwnd() -> None:
-    reno = NewReno()
-    reno.on_packets_acked([_packet(in_flight=False)], now=0.1)
-    assert reno.cwnd == 12000
+def test_acks_of_non_ack_eliciting_packets_do_not_grow_cwnd() -> None:
+    rec = Recovery(Config())
+    rec.on_packet_sent(0, now=0.0, size=1200, ack_eliciting=False, frames=[])
+    _ack(rec, 0, now=0.1)
+    assert rec.cwnd == 12000
 
 
 def test_one_loss_halves_cwnd_and_sets_ssthresh() -> None:
-    reno = NewReno()
-    reno.on_packets_lost([_packet(time_sent=0.5)], now=1.0)
-
-    assert reno.ssthresh == 6000
-    assert reno.cwnd == 6000
-    assert reno.recovery_start_time == 1.0
+    rec = Recovery(Config())
+    _send(rec, 0, now=0.50)
+    _send(rec, 1, now=0.52)
+    _ack(rec, 1, now=0.72)  # RTT=0.20 -> loss_delay=0.225 -> pn 0 waits until 0.725
+    lost = rec.on_timeout(1.0)
+    assert [p.pn for p in lost] == [0]
+    assert rec.ssthresh == 6600
+    assert rec.cwnd == 6600
+    assert rec.recovery_start_time == 1.0
 
 
 def test_loss_floor_is_two_packets() -> None:
-    reno = NewReno()
-    reno.cwnd = 4000
-    reno.on_packets_lost([_packet(time_sent=0.5)], now=1.0)
-
-    assert reno.ssthresh == 2400
-    assert reno.cwnd == 2400
+    rec = Recovery(Config())
+    rec.cwnd = 4000
+    rec.ssthresh = 4000.0
+    _send(rec, 0, now=0.50)
+    _send(rec, 1, now=0.52)
+    _ack(rec, 1, now=0.72)  # CA: 4000 + 1200*1200//4000 = 4360 -> half = 2180 -> clamped to 2400
+    lost = rec.on_timeout(1.0)
+    assert [p.pn for p in lost] == [0]
+    assert rec.ssthresh == 2400
+    assert rec.cwnd == 2400
 
 
 def test_many_losses_in_one_flight_cause_one_reduction() -> None:
-    reno = NewReno()
-    reno.on_packets_lost(
-        [_packet(pn=0, time_sent=0.5), _packet(pn=1, time_sent=0.6)], now=1.0
-    )
-
-    assert reno.cwnd == 6000
-    assert reno.ssthresh == 6000
-    assert reno.recovery_start_time == 1.0
+    rec = Recovery(Config())
+    for pn in range(6):
+        _send(rec, pn, now=0.5 + pn * 0.01)
+    res = rec.on_ack_received(AckFrame(5, 0, ((5, 5),)), now=1.0)
+    assert [p.pn for p in res.lost] == [0, 1, 2]
+    assert rec.cwnd == 6600
+    assert rec.ssthresh == 6600
+    assert rec.recovery_start_time == 1.0
 
 
 def test_second_loss_before_recovery_start_does_not_reduce_again() -> None:
-    reno = NewReno()
-    reno.on_packets_lost([_packet(time_sent=0.5)], now=1.0)
-    assert reno.cwnd == 6000
+    rec = Recovery(Config())
+    for pn in range(6):
+        _send(rec, pn, now=0.5 + pn * 0.01)
+    rec.on_ack_received(AckFrame(5, 0, ((5, 5),)), now=1.0)
+    assert rec.cwnd == 6600
 
-    reno.on_packets_lost([_packet(pn=1, time_sent=0.9)], now=2.0)
-    assert reno.cwnd == 6000
-    assert reno.recovery_start_time == 1.0
+    later = rec.detect_lost(now=2.0)
+    assert [p.pn for p in later] == [3, 4]
+    assert rec.cwnd == 6600
+    assert rec.recovery_start_time == 1.0
 
 
 def test_loss_of_packet_sent_after_recovery_start_reduces_again() -> None:
-    reno = NewReno()
-    reno.on_packets_lost([_packet(time_sent=0.5)], now=1.0)
-    reno.on_packets_lost([_packet(pn=1, time_sent=1.5)], now=2.0)
+    rec = Recovery(Config())
+    for pn in range(4):
+        _send(rec, pn, now=0.5)
+    rec.on_ack_received(AckFrame(3, 0, ((3, 3),)), now=1.0)
+    assert rec.cwnd == 6600
 
-    assert reno.cwnd == 3000
-    assert reno.ssthresh == 3000
-    assert reno.recovery_start_time == 2.0
+    for pn in range(4, 8):
+        _send(rec, pn, now=1.5)
+    rec.on_ack_received(AckFrame(7, 0, ((7, 7),)), now=2.0)
+    expected = (6600 + 1200 * 1200 // 6600) // 2
+    assert rec.cwnd == expected
+    assert rec.ssthresh == expected
+    assert rec.recovery_start_time == 2.0
 
 
 def test_acks_before_recovery_start_do_not_grow_cwnd() -> None:
-    reno = NewReno()
-    reno.on_packets_lost([_packet(time_sent=0.5)], now=1.0)
-    assert reno.cwnd == 6000
+    rec = Recovery(Config())
+    for pn in range(5):
+        _send(rec, pn, now=0.5)
+    rec.on_ack_received(AckFrame(4, 0, ((4, 4),)), now=1.0)
+    assert rec.cwnd == 6600
 
-    reno.on_packets_acked([_packet(pn=1, time_sent=0.9)], now=1.5)
-    assert reno.cwnd == 6000
+    # pn 3 was sent at 0.5 <= recovery_start_time (1.0): acking it must not grow cwnd.
+    rec.on_ack_received(AckFrame(4, 0, ((3, 4),)), now=1.05)
+    assert rec.cwnd == 6600
 
-    # A packet sent after recovery_start_time may grow the window again.
-    reno.on_packets_acked([_packet(pn=2, time_sent=1.1)], now=1.6)
-    assert reno.cwnd > 6000
+    # A packet sent after recovery_start_time grows cwnd again.
+    _send(rec, 5, now=1.1)
+    _ack(rec, 5, now=1.2)
+    assert rec.cwnd > 6600

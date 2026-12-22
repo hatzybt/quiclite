@@ -122,7 +122,7 @@ def test_packet_lost_is_logged_for_both_loss_detectors() -> None:
     """The reason matches the loss detector's own condition (spec 03 section 6)."""
     conn = Connection(True, Config(), random.Random(1), 0.0)
     conn.recovery.largest_acked = 9
-    assert conn._loss_reason(0) == "packet_threshold"  # 3 or more newer packets acked
-    assert conn._loss_reason(6) == "packet_threshold"
-    assert conn._loss_reason(7) == "time_threshold"  # only 2 newer packets: time threshold
-    assert conn._loss_reason(9) == "time_threshold"
+    assert conn.recovery.loss_reason(0) == "packet_threshold"  # 3 or more newer packets acked
+    assert conn.recovery.loss_reason(6) == "packet_threshold"
+    assert conn.recovery.loss_reason(7) == "time_threshold"  # only 2 newer packets: time threshold
+    assert conn.recovery.loss_reason(9) == "time_threshold"

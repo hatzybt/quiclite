@@ -13,11 +13,9 @@ from typing import Any
 
 from quiclite.core.connection import Connection
 from quiclite.core.interfaces import Config, StreamData
-from tools.sim import runner as sim_runner
 from tools.sim.clock import Scheduler
-from tools.sim.link import SimLink
 from tools.sim.runner import Simulation
-from tools.sim.scenario import _TimerNudge
+from tools.sim.scenario import make_pair
 
 LOSS = 0.05  # the loss rate the task asks for
 DELAY = 0.025
@@ -40,28 +38,18 @@ EVENT_KEYS: dict[str, set[str]] = {
 
 def _build(seed: int) -> tuple[Simulation, Scheduler, list[dict[str, Any]], list[dict[str, Any]]]:
     """Two encrypted Connections over two lossy links, with separate qlogs."""
-    config = Config(encrypt=True)
     client_qlog: list[dict[str, Any]] = []
     server_qlog: list[dict[str, Any]] = []
-    client = _TimerNudge(
-        Connection(True, config, random.Random(seed * 8 + 1), 0.0, client_qlog.append)
+    sim = make_pair(
+        seed,
+        config=Config(encrypt=True),
+        delay=DELAY,
+        loss=LOSS,
+        client_qlog=client_qlog.append,
+        server_qlog=server_qlog.append,
+        watchdog_limit=WATCHDOG_LIMIT,
     )
-    server = _TimerNudge(
-        Connection(False, config, random.Random(seed * 8 + 2), 0.0, server_qlog.append)
-    )
-    scheduler = Scheduler()
-    link_cs = SimLink(
-        scheduler, random.Random(seed * 8 + 3), lambda data: None, delay=DELAY, loss=LOSS
-    )
-    link_sc = SimLink(
-        scheduler, random.Random(seed * 8 + 4), lambda data: None, delay=DELAY, loss=LOSS
-    )
-    return (
-        Simulation(client, server, link_cs, link_sc, scheduler),
-        scheduler,
-        client_qlog,
-        server_qlog,
-    )
+    return sim, sim.scheduler, client_qlog, server_qlog
 
 
 def _run_with_loss(
@@ -69,12 +57,11 @@ def _run_with_loss(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], Scheduler, Simulation]:
     """Run the 5 % loss transfer, corrupt one packet, then close the client."""
     sim, scheduler, client_qlog, server_qlog = _build(seed)
-    client = sim.client
-    server = sim.server
-    assert isinstance(client, _TimerNudge) and isinstance(server, _TimerNudge)
+    client: Connection = sim.client
+    server: Connection = sim.server
 
-    stream_id = client.conn.open_stream()
-    client.conn.send(stream_id, random.Random(seed).randbytes(PAYLOAD_BYTES), fin=True)
+    stream_id = client.open_stream()
+    client.send(stream_id, random.Random(seed).randbytes(PAYLOAD_BYTES), fin=True)
 
     def transfer_done(sim_obj: Simulation) -> bool:
         for event in sim_obj.server_events:
@@ -82,28 +69,23 @@ def _run_with_loss(
                 return True
         return False
 
-    old_watchdog = sim_runner.WATCHDOG_LIMIT
-    sim_runner.WATCHDOG_LIMIT = WATCHDOG_LIMIT
-    try:
-        sim.run_until(transfer_done, MAX_TIME)
+    sim.run_until(transfer_done, MAX_TIME)
 
-        # Everything below must happen right away: the server closes itself after
-        # ``idle_timeout`` (30 s by default) and would then ignore new datagrams.
-        now = scheduler.now
-        # 1. auth_failure: only a broken AEAD tag can produce it, never a plain drop.
-        corrupt_id = client.conn.open_stream()
-        client.conn.send(corrupt_id, b"corrupt me", fin=False)
-        sealed = client.conn.datagrams_to_send(now)[0]
-        broken = sealed[:-1] + bytes([sealed[-1] ^ 0x01])
-        server.conn.receive_datagram(broken, now)
+    # Everything below must happen right away: the server closes itself after
+    # ``idle_timeout`` (30 s by default) and would then ignore new datagrams.
+    now = scheduler.now
+    # 1. auth_failure: only a broken AEAD tag can produce it, never a plain drop.
+    corrupt_id = client.open_stream()
+    client.send(corrupt_id, b"corrupt me", fin=False)
+    sealed = client.datagrams_to_send(now)[0]
+    broken = sealed[:-1] + bytes([sealed[-1] ^ 0x01])
+    server.receive_datagram(broken, now)
 
-        # 2. connection_closed: a graceful close reaches the peer as a CLOSE frame.
-        assert not server.conn.closed, "the server timed out before the close was sent"
-        client.conn.close(0, "bye")
-        for datagram in client.conn.datagrams_to_send(now):
-            server.conn.receive_datagram(datagram, now)
-    finally:
-        sim_runner.WATCHDOG_LIMIT = old_watchdog
+    # 2. connection_closed: a graceful close reaches the peer as a CLOSE frame.
+    assert not server.closed, "the server timed out before the close was sent"
+    client.close(0, "bye")
+    for datagram in client.datagrams_to_send(now):
+        server.receive_datagram(datagram, now)
 
     return client_qlog, server_qlog, scheduler, sim
 

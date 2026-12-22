@@ -31,7 +31,6 @@ from __future__ import annotations
 import argparse
 import json
 import platform
-import random
 import subprocess
 import sys
 from collections.abc import Callable
@@ -49,13 +48,9 @@ for _path in (REPO_ROOT / "src", REPO_ROOT):
 
 from bench.drop_hook import DropHook  # noqa: E402
 from bench.stats import discard_warmup, median_iqr, percentiles  # noqa: E402
-from quiclite.core.connection import Connection  # noqa: E402
 from quiclite.core.interfaces import Config, StreamData  # noqa: E402
-from tools.sim import runner as sim_runner  # noqa: E402
-from tools.sim.clock import Scheduler  # noqa: E402
-from tools.sim.link import SimLink  # noqa: E402
 from tools.sim.runner import Simulation  # noqa: E402
-from tools.sim.scenario import _TimerNudge  # noqa: E402
+from tools.sim.scenario import make_pair  # noqa: E402
 
 SCENARIO_DIR = REPO_ROOT / "bench" / "scenarios"
 SCENARIO_NAMES = ("h1", "h2", "h3", "h4", "h5")
@@ -134,27 +129,21 @@ def _sim_run(
         hook.sink(qlog.append) if hook is not None else qlog.append
     )
     config = Config(idle_timeout=300.0)
-    client = _TimerNudge(
-        Connection(True, config, random.Random(seed * 8 + 1), 0.0, client_sink)
-    )
-    server = _TimerNudge(Connection(False, config, random.Random(seed * 8 + 2), 0.0))
-
-    scheduler = Scheduler()
     delay_s = cell["rtt_ms"] / 1000 / 2
-    link_cs = SimLink(
-        scheduler,
-        random.Random(seed * 8 + 3),
-        lambda data: None,
+    sim = make_pair(
+        seed,
+        config=config,
         delay=delay_s,
         loss=cell["loss_percent"] / 100,
         rate_bps=scenario["link_mbit"] * 1_000_000,
+        symmetric_loss=False,
+        symmetric_rate=False,
+        client_qlog=client_sink,
+        watchdog_limit=SIM_WATCHDOG,
     )
-    link_sc = SimLink(
-        scheduler, random.Random(seed * 8 + 4), lambda data: None, delay=delay_s
-    )
+    scheduler = sim.scheduler
     if hook is not None:
-        link_cs.filters.append(hook.filter)
-    sim = Simulation(client, server, link_cs, link_sc, scheduler)
+        sim.link_cs.filters.append(hook.filter)
 
     ids = stream_ids(cell["streams"])
     # Deterministic payload: same bytes for the same seed, different from zero so a
@@ -176,20 +165,15 @@ def _sim_run(
         for sid in ids:
             sent_per_stream[sid] += 1
             start = write_offsets[sid]
-            client.conn.send(sid, message, fin)
+            sim.client.send(sid, message, fin)
             pending[sid].append((start, start + len(message), now, sent_per_stream[sid] - 1))
             write_offsets[sid] += len(message)
 
     for tick in range(total):
         scheduler.at(tick * interval_s, lambda tick=tick: write_tick(tick))
 
-    processed = 0
-
     def consume() -> None:
-        nonlocal processed
-        while processed < len(sim.server_events):
-            event = sim.server_events[processed]
-            processed += 1
+        for event in sim.drain_server_events():
             if not isinstance(event, StreamData):
                 continue
             sid = event.stream_id
@@ -206,17 +190,13 @@ def _sim_run(
                         "latency_ms": (scheduler.now - wrote_at) * 1000,
                     }
                 )
+        sim.drain_client_events()
 
     def done(_sim: Simulation) -> bool:
         consume()
         return len(latencies) >= expected
 
-    old_watchdog = sim_runner.WATCHDOG_LIMIT
-    sim_runner.WATCHDOG_LIMIT = SIM_WATCHDOG
-    try:
-        finished = sim.run_until(done, SIM_MAX_TIME)
-    finally:
-        sim_runner.WATCHDOG_LIMIT = old_watchdog
+    finished = sim.run_until(done, SIM_MAX_TIME)
     consume()
 
     info: dict[str, Any] = {

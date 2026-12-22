@@ -17,7 +17,7 @@ class SimLink:
         self,
         scheduler: Scheduler,
         rng: random.Random,
-        deliver: Callable[[bytes], None],
+        deliver: Callable[[bytes], None] | None = None,
         delay: float = 0.025,
         loss: float = 0.0,
         jitter: float = 0.0,
@@ -28,7 +28,9 @@ class SimLink:
     ) -> None:
         self.scheduler = scheduler
         self.rng = rng
-        self.deliver = deliver
+        self.deliver: Callable[[bytes], None] = (
+            deliver if deliver is not None else (lambda _data: None)
+        )
         self.delay = delay
         self.loss = loss
         self.jitter = jitter

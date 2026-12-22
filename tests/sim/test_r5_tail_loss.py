@@ -1,8 +1,6 @@
 """R5: tail loss (the FIN packet) fires PTO, doubles on repeats, then completes."""
 from __future__ import annotations
 
-import random
-
 import pytest
 
 from quiclite.core.connection import Connection
@@ -10,10 +8,8 @@ from quiclite.core.interfaces import Config, HandshakeDone, StreamData
 from quiclite.core.recovery.loss import K_GRANULARITY
 from quiclite.wire.frames import StreamFrame, decode_frames
 from quiclite.wire.header import FLAG_ONE_RTT, decode_packet
-from tools.sim.clock import Scheduler
-from tools.sim.link import SimLink
 from tools.sim.runner import Simulation
-from tools.sim.scenario import _TimerNudge
+from tools.sim.scenario import make_pair
 
 DELAY = 0.025
 NBYTES = 20_000
@@ -59,19 +55,10 @@ def _received(events: list[object]) -> tuple[bytes, bool]:
     return bytes(payload), fin
 
 
-def _make_pair(seed: int = 5) -> tuple[Simulation, _TimerNudge, _TimerNudge]:
+def _make_pair(seed: int = 5) -> tuple[Simulation, Connection, Connection]:
     config = Config(encrypt=False, idle_timeout=30.0)
-    client = _TimerNudge(Connection(True, config, random.Random(seed), 0.0))
-    server = _TimerNudge(Connection(False, config, random.Random(seed + 1), 0.0))
-    scheduler = Scheduler()
-    link_cs = SimLink(
-        scheduler, random.Random(seed + 2), lambda data: None, delay=DELAY
-    )
-    link_sc = SimLink(
-        scheduler, random.Random(seed + 3), lambda data: None, delay=DELAY
-    )
-    sim = Simulation(client, server, link_cs, link_sc, scheduler)
-    return sim, client, server
+    sim = make_pair(seed, config=config, delay=DELAY)
+    return sim, sim.client, sim.server
 
 
 def test_tail_loss_pto_interval_and_backoff_then_completes() -> None:
@@ -81,8 +68,8 @@ def test_tail_loss_pto_interval_and_backoff_then_completes() -> None:
     )
 
     payload = (bytes(range(256)) * (NBYTES // 256 + 1))[:NBYTES]
-    stream_id = client.conn.open_stream()
-    client.conn.send(stream_id, payload, fin=True)
+    stream_id = client.open_stream()
+    client.send(stream_id, payload, fin=True)
 
     state: dict[str, object] = {"active": False, "fin_pn": None}
     sim.link_cs.filters.append(_tail_dropper(state))
@@ -93,16 +80,16 @@ def test_tail_loss_pto_interval_and_backoff_then_completes() -> None:
     )
     fin_pn = int(state["fin_pn"])
     assert sim.run_until(
-        lambda s: s.client.conn.recovery.largest_acked >= fin_pn - 1
-        and s.client.conn.recovery.loss_time is None,
+        lambda s: s.client.recovery.largest_acked >= fin_pn - 1
+        and s.client.recovery.loss_time is None,
         MAX_TIME,
     )
 
-    recovery = client.conn.recovery
+    recovery = client.recovery
     base = (
         recovery.smoothed_rtt
         + max(4 * recovery._rtt.rttvar, K_GRANULARITY)
-        + client.conn.config.max_ack_delay
+        + client.config.max_ack_delay
     )
     last_send = recovery.last_ack_eliciting_time
     assert last_send is not None
@@ -110,19 +97,19 @@ def test_tail_loss_pto_interval_and_backoff_then_completes() -> None:
     assert recovery.next_timeout() == pytest.approx(last_send + base)
 
     # First PTO: two probes are dropped too, so the interval doubles.
-    assert sim.run_until(lambda s: s.client.conn.recovery.pto_count >= 1, MAX_TIME)
+    assert sim.run_until(lambda s: s.client.recovery.pto_count >= 1, MAX_TIME)
     last_send = recovery.last_ack_eliciting_time
     assert last_send is not None
     assert recovery.next_timeout() == pytest.approx(last_send + 2 * base)
 
     # Second PTO: the next interval doubles again.
-    assert sim.run_until(lambda s: s.client.conn.recovery.pto_count >= 2, MAX_TIME)
+    assert sim.run_until(lambda s: s.client.recovery.pto_count >= 2, MAX_TIME)
     last_send = recovery.last_ack_eliciting_time
     assert last_send is not None
     assert recovery.next_timeout() == pytest.approx(last_send + 4 * base)
 
     # Third PTO: still doubling.
-    assert sim.run_until(lambda s: s.client.conn.recovery.pto_count >= 3, MAX_TIME)
+    assert sim.run_until(lambda s: s.client.recovery.pto_count >= 3, MAX_TIME)
     last_send = recovery.last_ack_eliciting_time
     assert last_send is not None
     assert recovery.next_timeout() == pytest.approx(last_send + 8 * base)

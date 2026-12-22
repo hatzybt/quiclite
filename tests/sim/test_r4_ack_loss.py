@@ -5,14 +5,12 @@ import random
 
 import pytest
 
-from quiclite.core.connection import Connection
 from quiclite.core.interfaces import Config, HandshakeDone, StreamData
 from quiclite.wire.frames import AckFrame, PaddingFrame, decode_frames
 from quiclite.wire.header import decode_packet
-from tools.sim.clock import Scheduler
-from tools.sim.link import Filter, SimLink
+from tools.sim.link import Filter
 from tools.sim.runner import Simulation
-from tools.sim.scenario import _TimerNudge
+from tools.sim.scenario import make_pair
 
 DELAY = 0.025
 STREAMS = 4
@@ -51,49 +49,37 @@ def _done(events: list[object]) -> bool:
 
 def _transfer(seed: int) -> tuple[bool, float, dict[int, bytes]]:
     config = Config(encrypt=False, idle_timeout=30.0)
-    client = _TimerNudge(Connection(True, config, random.Random(seed * 8 + 1), 0.0))
-    server = _TimerNudge(Connection(False, config, random.Random(seed * 8 + 2), 0.0))
-
-    scheduler = Scheduler()
-    link_cs = SimLink(
-        scheduler, random.Random(seed * 8 + 3), lambda data: None, delay=DELAY
-    )
-    link_sc = SimLink(
-        scheduler, random.Random(seed * 8 + 4), lambda data: None, delay=DELAY
-    )
+    sim = make_pair(seed, config=config, delay=DELAY)
     # ACKs travel in both directions, so lose them on both links.
-    link_cs.filters.append(_ack_only_dropper(seed))
-    link_sc.filters.append(_ack_only_dropper(seed + 1000))
+    sim.link_cs.filters.append(_ack_only_dropper(seed))
+    sim.link_sc.filters.append(_ack_only_dropper(seed + 1000))
 
-    sim = Simulation(client, server, link_cs, link_sc, scheduler)
     if not sim.run_until(
         lambda s: _done(s.client_events) and _done(s.server_events), 5.0
     ):
-        return False, scheduler.now, {}
+        return False, sim.scheduler.now, {}
 
     payloads = _payloads(seed)
-    stream_ids = [client.conn.open_stream() for _ in range(STREAMS)]
+    stream_ids = [sim.client.open_stream() for _ in range(STREAMS)]
     for stream_id, payload in zip(stream_ids, payloads.values(), strict=True):
-        client.conn.send(stream_id, payload, fin=True)
+        sim.client.send(stream_id, payload, fin=True)
 
     received: dict[int, bytearray] = {stream_id: bytearray() for stream_id in stream_ids}
     finished: set[int] = set()
-    processed = 0
 
     def done(s: Simulation) -> bool:
-        nonlocal processed
-        for event in s.server_events[processed:]:
+        for event in s.drain_server_events():
             if isinstance(event, StreamData):
                 received.setdefault(event.stream_id, bytearray()).extend(event.data)
                 if event.fin:
                     finished.add(event.stream_id)
-        processed = len(s.server_events)
+        s.drain_client_events()
         return finished == set(stream_ids)
 
     completed = sim.run_until(done, MAX_TIME)
     done(sim)
     result = {stream_id: bytes(received[stream_id]) for stream_id in stream_ids}
-    return completed, scheduler.now, result
+    return completed, sim.scheduler.now, result
 
 
 @pytest.mark.parametrize("seed", SEEDS)

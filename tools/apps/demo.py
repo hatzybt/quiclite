@@ -35,7 +35,6 @@ import argparse
 import asyncio
 import math
 import os
-import random
 import select
 import shlex
 import signal
@@ -74,13 +73,9 @@ else:
     RICH_ERROR = None
 
 from bench.drop_hook import DropHook  # noqa: E402
-from quiclite.core.connection import Connection  # noqa: E402
 from quiclite.core.interfaces import Config, StreamData  # noqa: E402
-from tools.sim import runner as sim_runner  # noqa: E402
 from tools.sim.clock import Scheduler  # noqa: E402
-from tools.sim.link import SimLink  # noqa: E402
-from tools.sim.runner import Simulation  # noqa: E402
-from tools.sim.scenario import _TimerNudge  # noqa: E402
+from tools.sim.scenario import make_pair  # noqa: E402
 from tools.tcp_baseline import single_mux  # noqa: E402
 
 DROP_STREAM = 0  # the stream whose packet H1 drops
@@ -121,32 +116,19 @@ class QuicPanel:
         self.expected_per_stream = self.ticks
 
         self.hook = DropHook(float("inf"), DROP_STREAM)  # armed by pressing d
-        config = Config()
-        self.client = _TimerNudge(
-            Connection(
-                True,
-                config,
-                random.Random(args.seed * 8 + 1),
-                0.0,
-                self.hook.sink(),
-            )
-        )
-        self.server = _TimerNudge(
-            Connection(False, config, random.Random(args.seed * 8 + 2), 0.0)
-        )
         delay_s = args.rtt_ms / 2000
-        link_cs = SimLink(
-            scheduler,
-            random.Random(args.seed * 8 + 3),
-            lambda data: None,
+        self.sim = make_pair(
+            args.seed,
+            config=Config(),
             delay=delay_s,
             rate_bps=args.link_mbit * 1_000_000,
+            symmetric_rate=False,
+            client_qlog=self.hook.sink(),
+            scheduler=scheduler,
         )
-        link_sc = SimLink(
-            scheduler, random.Random(args.seed * 8 + 4), lambda data: None, delay=delay_s
-        )
-        link_cs.filters.append(self.hook.filter)
-        self.sim = Simulation(self.client, self.server, link_cs, link_sc, scheduler)
+        self.sim.link_cs.filters.append(self.hook.filter)
+        self.client = self.sim.client
+        self.server = self.sim.server
 
     def advance(self, virtual_now: float) -> None:
         """Write every message that is due, then run the simulator up to ``virtual_now``.
@@ -179,29 +161,18 @@ class QuicPanel:
         if tick_index < 0:
             return
         for stream in self.streams:
-            self.client.conn.send(stream, payload)
+            self.client.send(stream, payload)
             self.counters.mark_sent(stream)
         if self.scheduler.peek() is None or self.scheduler.peek() > next_tick:
             self.scheduler.at(next_tick, lambda: None)  # keep the tick count and the clock in step
 
     def _step_until(self, virtual_now: float) -> None:
-        old_watchdog = sim_runner.WATCHDOG_LIMIT
-        sim_runner.WATCHDOG_LIMIT = 1_000_000
-        try:
-            self.sim.run_until(lambda sim: sim.scheduler.now >= virtual_now, virtual_now + 5.0)
-        finally:
-            sim_runner.WATCHDOG_LIMIT = old_watchdog
+        self.sim.run_until(lambda sim: sim.scheduler.now >= virtual_now, virtual_now + 5.0)
 
     def _drain(self) -> None:
-        """Count delivered messages from the simulator's event lists, then clear them.
-
-        ``Simulation`` already moves every connection event into its own lists on each
-        step, so polling ``next_event()`` here would always see an empty queue (and the
-        counters would stay at zero). Clearing also bounds memory: without it the lists
-        retain every event for the whole run.
-        """
-        events, self.sim.server_events = self.sim.server_events, []
-        self.sim.client_events.clear()  # the demo never displays client-side events
+        """Count delivered messages from the simulator's event lists, then clear them."""
+        events = self.sim.drain_server_events()
+        self.sim.drain_client_events()  # the demo never displays client-side events
         msg_bytes = max(1, int(self.args.message_bytes))
         for event in events:
             if isinstance(event, StreamData) and event.data:

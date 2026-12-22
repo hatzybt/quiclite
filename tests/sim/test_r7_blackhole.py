@@ -19,9 +19,9 @@ from quiclite.core.connection import Connection
 from quiclite.core.interfaces import Closed, Config, HandshakeDone, StreamData
 from quiclite.wire.errors import ERR_IDLE_TIMEOUT
 from tools.sim.clock import Scheduler
-from tools.sim.link import Filter, SimLink
+from tools.sim.link import Filter
 from tools.sim.runner import Simulation
-from tools.sim.scenario import _TimerNudge
+from tools.sim.scenario import make_pair
 
 DELAY = 0.025
 BLACKHOLE = 5.0  # seconds of 100 % loss in scenario (a)
@@ -80,23 +80,14 @@ def _payloads(seed: int) -> dict[int, bytes]:
 
 def _pair(
     seed: int, config: Config, filter_cs: Filter, filter_sc: Filter
-) -> tuple[Simulation, _TimerNudge, _TimerNudge, Scheduler, StepCounter]:
-    """Two connections on an encrypted simulated link with one filter per direction."""
-    client = _TimerNudge(Connection(True, config, random.Random(seed * 8 + 1), 0.0))
-    server = _TimerNudge(Connection(False, config, random.Random(seed * 8 + 2), 0.0))
-    scheduler = Scheduler()
-    link_cs = SimLink(
-        scheduler, random.Random(seed * 8 + 3), lambda data: None, delay=DELAY
-    )
-    link_sc = SimLink(
-        scheduler, random.Random(seed * 8 + 4), lambda data: None, delay=DELAY
-    )
-    link_cs.filters.append(filter_cs)
-    link_sc.filters.append(filter_sc)
-    sim = Simulation(client, server, link_cs, link_sc, scheduler)
+) -> tuple[Simulation, Connection, Connection, Scheduler, StepCounter]:
+    """Two connections on a simulated link with one filter per direction."""
+    sim = make_pair(seed, config=config, delay=DELAY)
+    sim.link_cs.filters.append(filter_cs)
+    sim.link_sc.filters.append(filter_sc)
     counter = StepCounter()
     sim.invariants.append(counter)
-    return sim, client, server, scheduler, counter
+    return sim, sim.client, sim.server, sim.scheduler, counter
 
 
 def _transfer_after_blackhole(seed: int) -> tuple[bool, float, dict[int, bytes], int]:
@@ -116,9 +107,9 @@ def _transfer_after_blackhole(seed: int) -> tuple[bool, float, dict[int, bytes],
         return False, scheduler.now, {}, 0
 
     payloads = _payloads(seed)
-    stream_ids = [client.conn.open_stream() for _stream in payloads]
+    stream_ids = [client.open_stream() for _stream in payloads]
     for stream_id, payload in zip(stream_ids, payloads.values(), strict=True):
-        client.conn.send(stream_id, payload, fin=True)
+        client.send(stream_id, payload, fin=True)
 
     # Let a few packets through, then blackhole both directions for 5 virtual seconds.
     start = scheduler.now + 5 * DELAY
@@ -170,7 +161,7 @@ def _permanent_blackhole(
     sim, client, server, scheduler, counter = _pair(
         seed, config, blackhole_cs, blackhole_sc
     )
-    client.conn.send(client.conn.open_stream(), b"x" * 100, fin=True)
+    client.send(client.open_stream(), b"x" * 100, fin=True)
 
     sim.run_until(
         lambda s: _closed(s.client_events) is not None
@@ -211,17 +202,17 @@ def test_r7_post_handshake_permanent_blackhole_idles_out() -> None:
     server_side = Blackhole(start=float("inf"))
     sim, client, _server, scheduler, counter = _pair(7, config, client_side, server_side)
 
-    sid = client.conn.open_stream()
-    client.conn.send(sid, b"hello", fin=False)
+    sid = client.open_stream()
+    client.send(sid, b"hello", fin=False)
     assert sim.run_until(
         lambda s: any(isinstance(e, StreamData) for e in s.server_events)
-        and client.conn.recovery.smoothed_rtt < 0.1,
+        and client.recovery.smoothed_rtt < 0.1,
         5.0,
     )
 
     blackhole_start = scheduler.now
     client_side.start = server_side.start = blackhole_start
-    client.conn.send(sid, b"lost-forever", fin=True)
+    client.send(sid, b"lost-forever", fin=True)
 
     closed_both = sim.run_until(
         lambda s: _closed(s.client_events) is not None and _closed(s.server_events) is not None,

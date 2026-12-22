@@ -1,13 +1,17 @@
-"""Simulation runner: drives two sans-I/O connections over two virtual links."""
+"""Simulation runner: drives sans-I/O connections over virtual links."""
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any, Protocol
 
 from tools.sim.clock import Scheduler
 from tools.sim.link import SimLink
 
 WATCHDOG_LIMIT = 1000
+BURST_WATCHDOG_LIMIT = 1_000_000
+# Loss detection arms ``loss_time`` at ``time_sent + loss_delay``; firing one nanosecond
+# late avoids 1-ULP float rounding re-arming the same instant in the virtual clock.
+DEFAULT_TIMER_EPSILON = 1e-9
 
 
 class ConnectionLike(Protocol):
@@ -25,59 +29,149 @@ class ConnectionLike(Protocol):
 
 
 class Simulation:
-    """Run a client and a server connection against a virtual clock.
+    """Run two or more sans-I/O connections against one virtual clock.
 
+    In 2-hop mode (``Simulation(client, server, link_cs, link_sc, scheduler)``),
     ``link_cs`` carries client-to-server datagrams and ``link_sc`` carries
-    server-to-client datagrams. The runner rewires each link's ``deliver``
-    callback to the receiving connection, using ``scheduler.now`` as the
-    receive time. Events from ``next_event()`` are collected in
-    ``client_events`` and ``server_events``.
+    server-to-client datagrams, and the runner wires each link's ``deliver``
+    callback to the receiving connection. Use :meth:`from_hops` for N-hop
+    topologies (e.g. a 4-hop MITM proxy chain) where links are already wired.
+
+    Optional ``pace=True`` releases at most one datagram per endpoint per step,
+    and ``timer_epsilon`` nudges deadlines forward slightly to avoid 1-ULP
+    floating-point re-arms. ``watchdog_limit`` is per instance (no global state).
     """
 
     def __init__(
         self,
-        client: ConnectionLike,
-        server: ConnectionLike,
-        link_cs: SimLink,
-        link_sc: SimLink,
-        scheduler: Scheduler,
+        client: ConnectionLike | None = None,
+        server: ConnectionLike | None = None,
+        link_cs: SimLink | None = None,
+        link_sc: SimLink | None = None,
+        scheduler: Scheduler | None = None,
+        *,
+        hops: Sequence[tuple[ConnectionLike, SimLink]] | None = None,
+        watchdog_limit: int = WATCHDOG_LIMIT,
+        pace: bool = False,
+        timer_epsilon: float = 0.0,
     ) -> None:
-        self.client = client
-        self.server = server
-        self.link_cs = link_cs
-        self.link_sc = link_sc
-        self.scheduler = scheduler
-        self.client_events: list[Any] = []
-        self.server_events: list[Any] = []
+        self.watchdog_limit = watchdog_limit
+        self.pace = pace
+        self.timer_epsilon = timer_epsilon
         self.invariants: list[Callable[[Simulation], None]] = []
 
-        self.link_cs.deliver = lambda data: self.server.receive_datagram(data, self.scheduler.now)
-        self.link_sc.deliver = lambda data: self.client.receive_datagram(data, self.scheduler.now)
+        if hops is not None:
+            if not hops:
+                raise ValueError("hops must not be empty")
+            self._hops: list[tuple[ConnectionLike, SimLink]] = list(hops)
+            self.scheduler = scheduler if scheduler is not None else self._hops[0][1].scheduler
+            self.client: Any = self._hops[0][0]
+            self.server: Any = self._hops[-1][0]
+            self.link_cs: SimLink = self._hops[0][1]
+            self.link_sc: SimLink = self._hops[-1][1]
+        else:
+            if (
+                client is None
+                or server is None
+                or link_cs is None
+                or link_sc is None
+                or scheduler is None
+            ):
+                raise TypeError("provide (client, server, link_cs, link_sc, scheduler) or hops=")
+            self.client = client
+            self.server = server
+            self.link_cs = link_cs
+            self.link_sc = link_sc
+            self.scheduler = scheduler
+            self._hops = [(client, link_cs), (server, link_sc)]
+            link_cs.deliver = lambda data: server.receive_datagram(data, self.scheduler.now)
+            link_sc.deliver = lambda data: client.receive_datagram(data, self.scheduler.now)
 
-    def _drain_events(self) -> None:
-        """Move all pending events from both connections to the event lists."""
-        while (event := self.client.next_event()) is not None:
-            self.client_events.append(event)
-        while (event := self.server.next_event()) is not None:
-            self.server_events.append(event)
+        self.events: list[list[Any]] = [[] for _ in self._hops]
+        self.client_events: list[Any] = self.events[0]
+        self.server_events: list[Any] = self.events[-1]
+        self._send_buffers: list[list[bytes]] = [[] for _ in self._hops]
+
+    @classmethod
+    def from_hops(
+        cls,
+        hops: Sequence[tuple[ConnectionLike, SimLink]],
+        scheduler: Scheduler,
+        *,
+        watchdog_limit: int = BURST_WATCHDOG_LIMIT,
+        pace: bool = True,
+        timer_epsilon: float = DEFAULT_TIMER_EPSILON,
+    ) -> Simulation:
+        """Create an N-hop simulation where each link's ``deliver`` is already wired."""
+        return cls(
+            scheduler=scheduler,
+            hops=hops,
+            watchdog_limit=watchdog_limit,
+            pace=pace,
+            timer_epsilon=timer_epsilon,
+        )
+
+    def _emit_step(self, now: float) -> None:
+        """Send pending datagrams for every hop (paced to 1 per hop if ``pace`` is set)."""
+        for idx, (endpoint, out_link) in enumerate(self._hops):
+            if self.pace:
+                buf = self._send_buffers[idx]
+                if not buf:
+                    buf.extend(endpoint.datagrams_to_send(now))
+                if buf:
+                    out_link.send(buf.pop(0), now)
+            else:
+                for data in endpoint.datagrams_to_send(now):
+                    out_link.send(data, now)
+
+    def _drain_into_lists(self) -> None:
+        """Move all pending events from every endpoint into ``self.events``."""
+        for idx, (endpoint, _) in enumerate(self._hops):
+            sink = self.events[idx]
+            while (event := endpoint.next_event()) is not None:
+                sink.append(event)
+
+    def drain_events(self, index: int = 0) -> list[Any]:
+        """Pop and return all buffered events for endpoint ``index``."""
+        sink = self.events[index]
+        if not sink:
+            return []
+        out = list(sink)
+        sink.clear()
+        return out
+
+    def drain_client_events(self) -> list[Any]:
+        """Pop and return all buffered client events (bounding memory)."""
+        return self.drain_events(0)
+
+    def drain_server_events(self) -> list[Any]:
+        """Pop and return all buffered server events (bounding memory)."""
+        return self.drain_events(len(self.events) - 1)
+
+    def _endpoint_deadline(self, endpoint: ConnectionLike) -> float | None:
+        deadline = endpoint.next_timeout()
+        if deadline is None:
+            return None
+        return deadline + self.timer_epsilon
+
+    def advance_to(self, target_t: float, *, slack: float = 2.0) -> bool:
+        """Advance the virtual clock to at least ``target_t``."""
+        if target_t > self.scheduler.now:
+            self.scheduler.at(target_t, lambda: None)
+        return self.run_until(lambda sim: sim.scheduler.now >= target_t, target_t + slack)
 
     def run_until(self, predicate: Callable[[Simulation], bool], max_time: float) -> bool:
         """Run steps until ``predicate`` holds, or return False past ``max_time``.
 
-        A step sends pending datagrams, advances to the earliest scheduled
-        delivery or connection timeout, handles it, then drains events.
-        After 1000 steps at the same virtual time a ``busy loop`` error is
-        raised instead of spinning forever.
+        After ``watchdog_limit`` steps at the same virtual time a ``busy loop``
+        error is raised instead of spinning forever.
         """
         same_time_steps = 0
 
         while True:
             now = self.scheduler.now
-            for data in self.client.datagrams_to_send(now):
-                self.link_cs.send(data, now)
-            for data in self.server.datagrams_to_send(now):
-                self.link_sc.send(data, now)
-            self._drain_events()
+            self._emit_step(now)
+            self._drain_into_lists()
             for invariant in self.invariants:
                 invariant(self)
 
@@ -87,30 +181,22 @@ class Simulation:
                 return False
 
             scheduled = self.scheduler.peek()
-            client_timeout = self.client.next_timeout()
-            server_timeout = self.server.next_timeout()
-            candidates = [
-                t for t in (scheduled, client_timeout, server_timeout) if t is not None
-            ]
+            deadlines = [self._endpoint_deadline(ep) for ep, _ in self._hops]
+            candidates = [t for t in (scheduled, *deadlines) if t is not None]
             if not candidates:
                 return False
             next_time = max(now, min(candidates))
 
             if scheduled is not None and scheduled <= next_time:
-                # pop_next advances the clock to the event and runs delivery.
                 self.scheduler.pop_next()
             else:
-                # No delivery is due: move the clock to the timeout through
-                # the scheduler, then tell the connection(s) whose timer fired.
                 def fire(
                     t: float = next_time,
-                    c_timeout: float | None = client_timeout,
-                    s_timeout: float | None = server_timeout,
+                    due: list[float | None] = deadlines,
                 ) -> None:
-                    if c_timeout is not None and c_timeout <= t:
-                        self.client.handle_timeout(t)
-                    if s_timeout is not None and s_timeout <= t:
-                        self.server.handle_timeout(t)
+                    for (endpoint, _), deadline in zip(self._hops, due, strict=True):
+                        if deadline is not None and deadline <= t:
+                            endpoint.handle_timeout(t)
 
                 self.scheduler.at(next_time, fire)
                 self.scheduler.pop_next()
@@ -119,5 +205,5 @@ class Simulation:
                 same_time_steps = 0
             else:
                 same_time_steps += 1
-                if same_time_steps >= WATCHDOG_LIMIT:
+                if same_time_steps >= self.watchdog_limit:
                     raise RuntimeError("busy loop")

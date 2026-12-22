@@ -5,12 +5,9 @@ import random
 
 import pytest
 
-from quiclite.core.connection import Connection
 from quiclite.core.interfaces import Config, StreamData
-from tools.sim import runner as sim_runner
-from tools.sim.clock import Scheduler
-from tools.sim.link import SimLink
 from tools.sim.runner import Simulation
+from tools.sim.scenario import make_pair
 from tools.soak import C4Checker, Watched
 
 NBYTES = 2_000_000
@@ -21,60 +18,39 @@ MAX_TIME = 60.0
 
 
 def _run_transfer(seed: int, loss: float) -> tuple[bool, bytes, bytes]:
-    config = Config()
-    client = Watched(Connection(True, config, random.Random(seed * 8 + 1), 0.0), "client")
-    server = Watched(Connection(False, config, random.Random(seed * 8 + 2), 0.0), "server")
-
-    scheduler = Scheduler()
-    link_cs = SimLink(
-        scheduler,
-        random.Random(seed * 8 + 3),
-        lambda data: None,
+    sim = make_pair(
+        seed,
+        config=Config(),
         delay=DELAY,
         loss=loss,
         rate_bps=RATE_BPS,
         queue_limit=QUEUE_LIMIT,
+        wrap_client=lambda c: Watched(c, "client"),
+        wrap_server=lambda c: Watched(c, "server"),
     )
-    link_sc = SimLink(
-        scheduler,
-        random.Random(seed * 8 + 4),
-        lambda data: None,
-        delay=DELAY,
-        loss=loss,
-        rate_bps=RATE_BPS,
-        queue_limit=QUEUE_LIMIT,
-    )
-    sim = Simulation(client, server, link_cs, link_sc, scheduler)
     sim.invariants.append(C4Checker())
 
     payload = random.Random(seed).randbytes(NBYTES)
-    stream_id = client.conn.open_stream()
-    client.conn.send(stream_id, payload, fin=True)
+    stream_id = sim.client.conn.open_stream()
+    sim.client.conn.send(stream_id, payload, fin=True)
 
     received = bytearray()
     finished = False
-    processed = 0
 
     def apply_events() -> None:
-        nonlocal processed, finished
-        while processed < len(sim.server_events):
-            event = sim.server_events[processed]
-            processed += 1
+        nonlocal finished
+        for event in sim.drain_server_events():
             if isinstance(event, StreamData) and event.stream_id == stream_id:
                 received.extend(event.data)
                 if event.fin:
                     finished = True
+        sim.drain_client_events()
 
     def done(_sim: Simulation) -> bool:
         apply_events()
         return finished
 
-    old_watchdog = sim_runner.WATCHDOG_LIMIT
-    sim_runner.WATCHDOG_LIMIT = 1_000_000
-    try:
-        completed = sim.run_until(done, MAX_TIME)
-    finally:
-        sim_runner.WATCHDOG_LIMIT = old_watchdog
+    completed = sim.run_until(done, MAX_TIME)
     apply_events()
     return completed, bytes(received), payload
 

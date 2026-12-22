@@ -180,3 +180,48 @@ def test_watchdog_raises_on_a_zero_time_busy_loop() -> None:
     with pytest.raises(RuntimeError, match="busy loop"):
         sim.run_until(lambda s: False, max_time=100.0)
     assert len(client.handled) == 1000
+
+
+def test_per_instance_watchdog_and_drain_and_advance_to() -> None:
+    """Per-instance watchdog_limit, advance_to, and drain_* bound events without globals."""
+    client = FakeConnection(outgoing=(b"a", b"b"), events=("c1",))
+    server = FakeConnection(events=("s1",))
+    scheduler = Scheduler()
+    sim = Simulation(
+        client,
+        server,
+        SimLink(scheduler, random.Random(1), delay=0.1),
+        SimLink(scheduler, random.Random(2), delay=0.1),
+        scheduler,
+        watchdog_limit=50,
+        pace=True,
+        timer_epsilon=1e-9,
+    )
+
+    assert sim.advance_to(0.5) is True
+    assert sim.scheduler.now >= 0.5
+    assert sim.drain_client_events() == ["c1"]
+    assert sim.drain_client_events() == []
+    assert sim.drain_server_events() == ["s1"]
+    assert sim.drain_server_events() == []
+    assert [d for d, _t in server.received] == [b"a", b"b"]
+
+
+def test_from_hops_supports_four_hop_chain() -> None:
+    """from_hops drives N>2 endpoints without copying the event loop."""
+    scheduler = Scheduler()
+    a, b, c = FakeConnection(outgoing=(b"m1",)), FakeConnection(), FakeConnection()
+    l_ab = SimLink(scheduler, random.Random(1), delay=0.1)
+    l_bc = SimLink(scheduler, random.Random(2), delay=0.1)
+    l_ba = SimLink(scheduler, random.Random(3), delay=0.1)
+
+    def deliver_b(data: bytes) -> None:
+        b.receive_datagram(data, scheduler.now)
+        b.outgoing.append(data + b"-fwd")
+
+    l_ab.deliver = deliver_b
+    l_bc.deliver = lambda data: c.receive_datagram(data, scheduler.now)
+    sim = Simulation.from_hops([(a, l_ab), (b, l_bc), (c, l_ba)], scheduler)
+
+    assert sim.run_until(lambda _s: bool(c.received), max_time=1.0) is True
+    assert c.received == [(b"m1-fwd", pytest.approx(0.2))]

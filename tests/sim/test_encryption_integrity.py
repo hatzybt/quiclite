@@ -4,7 +4,6 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass
 
-from quiclite.core.connection import Connection
 from quiclite.core.crypto.handshake import Handshake
 from quiclite.core.interfaces import Config, StreamData
 from quiclite.wire.frames import AckFrame, CryptoFrame, PaddingFrame, decode_frames
@@ -15,11 +14,9 @@ from quiclite.wire.header import (
     decode_packet,
     encode_header,
 )
-from tools.sim import runner as sim_runner
-from tools.sim.clock import Scheduler
-from tools.sim.link import Filter, SimLink
+from tools.sim.link import Filter
 from tools.sim.runner import Simulation
-from tools.sim.scenario import _TimerNudge
+from tools.sim.scenario import make_pair
 
 WATCHDOG_LIMIT = 1_000_000
 DELAY = 0.025
@@ -35,16 +32,6 @@ class Outcome:
     processed: int
 
 
-def _make_sim(seed: int) -> tuple[Simulation, Scheduler, SimLink, SimLink]:
-    config = Config()
-    client = _TimerNudge(Connection(True, config, random.Random(seed * 8 + 1), 0.0))
-    server = _TimerNudge(Connection(False, config, random.Random(seed * 8 + 2), 0.0))
-    scheduler = Scheduler()
-    link_cs = SimLink(scheduler, random.Random(seed * 8 + 3), lambda data: None, delay=DELAY)
-    link_sc = SimLink(scheduler, random.Random(seed * 8 + 4), lambda data: None, delay=DELAY)
-    return Simulation(client, server, link_cs, link_sc, scheduler), scheduler, link_cs, link_sc
-
-
 def _run_transfer(
     seed: int,
     payloads: list[bytes],
@@ -52,15 +39,13 @@ def _run_transfer(
     filters_sc: list[Filter] | None = None,
     max_time: float = 60.0,
 ) -> Outcome:
-    sim, _scheduler, link_cs, link_sc = _make_sim(seed)
-    link_cs.filters.extend(filters_cs or [])
-    link_sc.filters.extend(filters_sc or [])
+    sim = make_pair(seed, config=Config(), delay=DELAY, watchdog_limit=WATCHDOG_LIMIT)
+    sim.link_cs.filters.extend(filters_cs or [])
+    sim.link_sc.filters.extend(filters_sc or [])
 
-    stream_id = sim.client.conn.open_stream()  # type: ignore[attr-defined]
+    stream_id = sim.client.open_stream()
     for index, payload in enumerate(payloads):
-        sim.client.conn.send(  # type: ignore[attr-defined]
-            stream_id, payload, fin=index == len(payloads) - 1
-        )
+        sim.client.send(stream_id, payload, fin=index == len(payloads) - 1)
 
     received = bytearray()
     finished = False
@@ -68,24 +53,19 @@ def _run_transfer(
 
     def apply_events() -> None:
         nonlocal processed, finished
-        while processed < len(sim.server_events):
-            event = sim.server_events[processed]
+        for event in sim.drain_server_events():
             processed += 1
             if isinstance(event, StreamData) and event.stream_id == stream_id:
                 received.extend(event.data)
                 if event.fin:
                     finished = True
+        sim.drain_client_events()
 
     def done(_sim: Simulation) -> bool:
         apply_events()
         return finished
 
-    old_watchdog = sim_runner.WATCHDOG_LIMIT
-    sim_runner.WATCHDOG_LIMIT = WATCHDOG_LIMIT
-    try:
-        completed = sim.run_until(done, max_time)
-    finally:
-        sim_runner.WATCHDOG_LIMIT = old_watchdog
+    completed = sim.run_until(done, max_time)
     apply_events()
 
     return Outcome(
@@ -172,7 +152,7 @@ def test_e2_flipped_bits_are_dropped_and_data_recovers() -> None:
     assert flips == 1000
     assert outcome.completed is True
     assert outcome.received == payload
-    server = outcome.sim.server.conn  # type: ignore[attr-defined]
+    server = outcome.sim.server
     assert server.stats["auth_failures"] == 1000
     assert server.closed is False
 
@@ -193,7 +173,7 @@ def test_e3_replayed_sealed_packets_are_delivered_once() -> None:
     assert outcome.received == payload
     assert captured
 
-    server = outcome.sim.server.conn  # type: ignore[attr-defined]
+    server = outcome.sim.server
     before = server.stats["duplicates"]
     replay_time = outcome.sim.scheduler.now + 0.001
     for datagram in captured:

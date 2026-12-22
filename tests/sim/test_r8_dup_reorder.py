@@ -16,7 +16,7 @@ from quiclite.core.interfaces import Config, HandshakeDone, StreamData
 from tools.sim.clock import Scheduler
 from tools.sim.link import SimLink
 from tools.sim.runner import Simulation
-from tools.sim.scenario import _TimerNudge
+from tools.sim.scenario import make_pair
 
 DELAY = 0.0125
 DEPTH = 5  # a block of 5 arrives backwards, so a packet waits up to DEPTH-1 = 4 slots
@@ -77,8 +77,8 @@ class Run:
         self.ok = False
         self.elapsed = 0.0
         self.received: dict[int, bytes] = {}
-        self.client: _TimerNudge | None = None
-        self.server: _TimerNudge | None = None
+        self.client: Connection | None = None
+        self.server: Connection | None = None
 
 
 def _payloads(seed: int) -> dict[int, bytes]:
@@ -90,29 +90,30 @@ def _transfer(seed: int) -> Run:
     """Run one bulk transfer with deep reordering and 2 % duplication."""
     run = Run()
     config = Config(encrypt=False, idle_timeout=IDLE_TIMEOUT)
-    client = _TimerNudge(Connection(True, config, random.Random(seed * 8 + 1), 0.0))
-    server = _TimerNudge(Connection(False, config, random.Random(seed * 8 + 2), 0.0))
-    run.client, run.server = client, server
-
     scheduler = Scheduler()
     # Client -> server: deep reordering plus duplication. Server -> client: plain 2 % dup.
-    link_cs = DeepReorderLink(
-        scheduler, random.Random(seed * 8 + 3), lambda data: None
+    link_cs = DeepReorderLink(scheduler, random.Random(seed * 8 + 3), None)
+    sim = make_pair(
+        seed,
+        config=config,
+        delay=DELAY,
+        dup=DUP,
+        link_cs=link_cs,
+        scheduler=scheduler,
     )
-    link_sc = SimLink(
-        scheduler, random.Random(seed * 8 + 4), lambda data: None, delay=DELAY, dup=DUP
-    )
+    client: Connection = sim.client
+    server: Connection = sim.server
+    run.client, run.server = client, server
 
-    sim = Simulation(client, server, link_cs, link_sc, scheduler)
     if not sim.run_until(
         lambda s: _done(s.client_events) and _done(s.server_events), 5.0
     ):
         return run
 
     payloads = _payloads(seed)
-    stream_ids = [client.conn.open_stream() for stream_id in payloads]
+    stream_ids = [client.open_stream() for stream_id in payloads]
     for stream_id, payload in zip(stream_ids, payloads.values(), strict=True):
-        client.conn.send(stream_id, payload, fin=True)
+        client.send(stream_id, payload, fin=True)
 
     received: dict[int, bytearray] = {stream_id: bytearray() for stream_id in stream_ids}
     finished: set[int] = set()
@@ -164,7 +165,7 @@ def test_r8_transfer_completes_without_duplicate_delivery(seed: int) -> None:
 def test_r8_duplication_really_happened() -> None:
     """Guard: the 2 % duplication must reach the receiver, else the test proves nothing."""
     duplicates = sum(
-        _run(seed).server.conn.stats["duplicates"]  # type: ignore[union-attr]
+        _run(seed).server.stats["duplicates"]  # type: ignore[union-attr]
         for seed in SEEDS
     )
 
@@ -174,7 +175,7 @@ def test_r8_duplication_really_happened() -> None:
 def test_r8_deep_reordering_causes_spurious_losses() -> None:
     """Reordering deeper than 3 packets makes some losses spurious (spec 03 step 8)."""
     counts = [
-        _run(seed).client.conn.recovery.spurious_losses  # type: ignore[union-attr]
+        _run(seed).client.recovery.spurious_losses  # type: ignore[union-attr]
         for seed in SEEDS
     ]
 
@@ -190,8 +191,8 @@ def test_r8_spurious_losses_are_reported_through_stats() -> None:
     """
     counts = [
         (
-            _run(seed).client.conn.stats["spurious_losses"],  # type: ignore[union-attr]
-            _run(seed).client.conn.recovery.spurious_losses,  # type: ignore[union-attr]
+            _run(seed).client.stats["spurious_losses"],  # type: ignore[union-attr]
+            _run(seed).client.recovery.spurious_losses,  # type: ignore[union-attr]
         )
         for seed in SEEDS
     ]

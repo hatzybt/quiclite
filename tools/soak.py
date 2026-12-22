@@ -34,11 +34,8 @@ from quiclite.core.connection import Connection
 from quiclite.core.interfaces import Config, StreamData
 from quiclite.wire.errors import DecodeError
 from quiclite.wire.header import FLAG_HANDSHAKE, decode_packet
-from tools.sim import runner as sim_runner
-from tools.sim.clock import Scheduler
-from tools.sim.link import SimLink
 from tools.sim.runner import Simulation
-from tools.sim.scenario import DEFAULT_DELAY, _TimerNudge
+from tools.sim.scenario import DEFAULT_DELAY, make_pair
 
 LOSS_CHOICES = (0.0, 0.01, 0.05, 0.10, 0.20)
 # Same value as every other lossy simulator test (tests/sim/test_r3_bulk.py,
@@ -148,11 +145,11 @@ def quiet_reason(now: float, last_activity: float, limit: float | None = None) -
     return None
 
 
-class Watched(_TimerNudge):
-    """A nudged connection that remembers its last traffic and checks the send gate."""
+class Watched:
+    """A connection observer that remembers its last traffic and checks the send gate."""
 
     def __init__(self, conn: Connection, side: str) -> None:
-        super().__init__(conn)
+        self.conn = conn
         self.side = side
         self.last_traffic = 0.0
         self.violation: str | None = None
@@ -174,7 +171,7 @@ class Watched(_TimerNudge):
         in_flight_before = recovery.bytes_in_flight
         cwnd = recovery.cwnd
         pn_before = self.conn.pn
-        batch = super().datagrams_to_send(now)
+        batch = self.conn.datagrams_to_send(now)
         built = self.conn.pn - pn_before
         if built:  # this call built new packets
             self.last_traffic = now
@@ -196,7 +193,16 @@ class Watched(_TimerNudge):
 
     def receive_datagram(self, data: bytes, now: float) -> None:
         self.last_traffic = now
-        super().receive_datagram(data, now)
+        self.conn.receive_datagram(data, now)
+
+    def next_timeout(self) -> float | None:
+        return self.conn.next_timeout()
+
+    def handle_timeout(self, now: float) -> None:
+        self.conn.handle_timeout(now)
+
+    def next_event(self) -> object | None:
+        return self.conn.next_event()
 
 
 class C4Checker:
@@ -216,32 +222,20 @@ def soak_seed(seed: int) -> str | None:
     """Run one seed. Return a short failure reason, or ``None`` when the seed passes."""
     params = params_for(seed)
     config = Config(encrypt=True, idle_timeout=IDLE_TIMEOUT)
-    client = Watched(
-        Connection(True, config, random.Random(seed * 8 + 1), 0.0), "client"
-    )
-    server = Watched(
-        Connection(False, config, random.Random(seed * 8 + 2), 0.0), "server"
-    )
-    scheduler = Scheduler()
-    link_cs = SimLink(
-        scheduler,
-        random.Random(seed * 8 + 3),
-        lambda data: None,
+    sim = make_pair(
+        seed,
+        config=config,
         delay=DEFAULT_DELAY,
         loss=params.loss,
         reorder=params.reorder,
         dup=params.dup,
+        wrap_client=lambda c: Watched(c, "client"),
+        wrap_server=lambda c: Watched(c, "server"),
+        watchdog_limit=_WATCHDOG_LIMIT,
     )
-    link_sc = SimLink(
-        scheduler,
-        random.Random(seed * 8 + 4),
-        lambda data: None,
-        delay=DEFAULT_DELAY,
-        loss=params.loss,
-        reorder=params.reorder,
-        dup=params.dup,
-    )
-    sim = Simulation(client, server, link_cs, link_sc, scheduler)
+    client: Watched = sim.client
+    server: Watched = sim.server
+    scheduler = sim.scheduler
     sim.invariants.append(C4Checker())
 
     data_rng = random.Random(seed)
@@ -253,20 +247,18 @@ def soak_seed(seed: int) -> str | None:
 
     received: dict[int, bytearray] = {}
     finished: set[int] = set()
-    processed = 0
     delivered = 0
     last_delivery = 0.0
 
     def apply_events() -> None:
-        nonlocal processed, delivered
-        while processed < len(sim.server_events):
-            event: Any = sim.server_events[processed]
-            processed += 1
+        nonlocal delivered
+        for event in sim.drain_server_events():
             if isinstance(event, StreamData):
                 received.setdefault(event.stream_id, bytearray()).extend(event.data)
                 delivered += len(event.data)
                 if event.fin:
                     finished.add(event.stream_id)
+        sim.drain_client_events()
 
     def step(_sim: Simulation) -> bool:
         """Deadlock watchdog and completion check, run by the runner after every step."""
@@ -287,16 +279,12 @@ def soak_seed(seed: int) -> str | None:
             raise Failure(reason)
         return all(stream_id in finished for stream_id in stream_ids)
 
-    old_watchdog = sim_runner.WATCHDOG_LIMIT
-    sim_runner.WATCHDOG_LIMIT = _WATCHDOG_LIMIT
     try:
         completed = sim.run_until(step, MAX_VIRTUAL_TIME)
     except Failure as failure:
         return str(failure)
     except RuntimeError as error:  # the runner's own busy-loop guard
         return f"simulator {error} at t={scheduler.now:.1f}s"
-    finally:
-        sim_runner.WATCHDOG_LIMIT = old_watchdog
     apply_events()
 
     if not completed:

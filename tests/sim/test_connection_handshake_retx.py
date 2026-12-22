@@ -5,12 +5,10 @@ import random
 
 import pytest
 
-from quiclite.core.connection import Connection
 from quiclite.core.interfaces import Config, HandshakeDone
 from tools.sim.clock import Scheduler
 from tools.sim.link import Filter, SimLink
-from tools.sim.runner import Simulation
-from tools.sim.scenario import _TimerNudge
+from tools.sim.scenario import make_pair
 
 DELAY = 0.025
 MAX_TIME = 5.0
@@ -50,32 +48,29 @@ def _done(events: list[object]) -> bool:
 
 
 def _run(seed: int, scenario: str) -> tuple[bool, float, list[float], list[float]]:
-    config = Config()  # encrypted handshake
-    client = _TimerNudge(Connection(True, config, random.Random(seed * 8 + 1), 0.0))
-    server = _TimerNudge(Connection(False, config, random.Random(seed * 8 + 2), 0.0))
-
     scheduler = Scheduler()
-    link_cs: SimLink
-    if scenario == "duplicate client hello":
-        link_cs = _FirstDuplicateLink(
-            scheduler, random.Random(seed * 8 + 3), lambda data: None, delay=DELAY
-        )
-    else:
-        link_cs = SimLink(
-            scheduler, random.Random(seed * 8 + 3), lambda data: None, delay=DELAY
-        )
-    link_sc = SimLink(scheduler, random.Random(seed * 8 + 4), lambda data: None, delay=DELAY)
+    link_cs: SimLink | None = (
+        _FirstDuplicateLink(scheduler, random.Random(seed * 8 + 3), delay=DELAY)
+        if scenario == "duplicate client hello"
+        else None
+    )
+    sim = make_pair(
+        seed,
+        config=Config(),
+        delay=DELAY,
+        link_cs=link_cs,
+        scheduler=scheduler,
+    )
 
     dropped_cs: list[float] = []
     dropped_sc: list[float] = []
     if scenario in ("client hello", "both"):
         drop, dropped_cs = _drop_first()
-        link_cs.filters.append(drop)
+        sim.link_cs.filters.append(drop)
     if scenario in ("server hello", "both"):
         drop, dropped_sc = _drop_first()
-        link_sc.filters.append(drop)
+        sim.link_sc.filters.append(drop)
 
-    sim = Simulation(client, server, link_cs, link_sc, scheduler)
     completed = sim.run_until(
         lambda s: _done(s.client_events) and _done(s.server_events), MAX_TIME
     )

@@ -1,61 +1,96 @@
-"""Reusable bulk-transfer scenario for the seeded simulator (owner E, task E-W2-03)."""
+"""Reusable simulator rig and bulk-transfer scenario (owner E)."""
 from __future__ import annotations
 
 import random
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
 from quiclite.core.connection import Connection
-from quiclite.core.interfaces import Config, StreamData
-from tools.sim import runner as sim_runner
+from quiclite.core.interfaces import Config, QlogSink, StreamData
 from tools.sim.clock import Scheduler
 from tools.sim.link import SimLink
-from tools.sim.runner import Simulation
+from tools.sim.runner import (
+    BURST_WATCHDOG_LIMIT,
+    DEFAULT_TIMER_EPSILON,
+    ConnectionLike,
+    Simulation,
+)
 
 DEFAULT_DELAY = 0.025
 DEFAULT_MAX_TIME = 60.0
 
-# Loss detection arms ``loss_time`` at ``time_sent + loss_delay``; when the runner
-# wakes us up at exactly that float, ``now - time_sent >= loss_delay`` can fail by one
-# ulp and the timer re-arms at the same instant forever. Firing one nanosecond late
-# keeps the simulator progressing without changing any measured behaviour.
-_TIMER_EPSILON = 1e-9
 
-# Week-2 connections have no congestion control yet, so one ``datagrams_to_send``
-# can release 20 packets and many of them legitimately arrive at the same virtual
-# time. The runner's zero-progress watchdog is aimed at infinite loops, not at a
-# finite burst, so give it room for a whole transfer.
-_WATCHDOG_LIMIT = 1_000_000
+def make_pair(
+    seed: int = 0,
+    *,
+    config: Config | None = None,
+    delay: float = DEFAULT_DELAY,
+    loss: float = 0.0,
+    jitter: float = 0.0,
+    reorder: float = 0.0,
+    dup: float = 0.0,
+    rate_bps: float | None = None,
+    queue_limit: int | None = None,
+    symmetric_loss: bool = True,
+    symmetric_rate: bool = True,
+    qlog: QlogSink | None = None,
+    client_qlog: QlogSink | None = None,
+    server_qlog: QlogSink | None = None,
+    link_cs: SimLink | None = None,
+    link_sc: SimLink | None = None,
+    scheduler: Scheduler | None = None,
+    wrap_client: Callable[[Connection], ConnectionLike] | None = None,
+    wrap_server: Callable[[Connection], ConnectionLike] | None = None,
+    watchdog_limit: int = BURST_WATCHDOG_LIMIT,
+) -> Simulation:
+    """Build a seeded, paced client/server ``Simulation`` with 1 ns timer epsilon.
 
-
-class _TimerNudge:
-    """Pace a Connection and fire its deadlines one nanosecond late.
-
-    One datagram per simulator step keeps the number of packets in flight (and the
-    cost of loss detection) small; the nanosecond nudge is explained above.
+    RNG streams are derived deterministically as ``seed * 8 + {1, 2, 3, 4}``
+    (client, server, client->server link, server->client link).
     """
+    cfg = config if config is not None else Config()
+    sched = scheduler if scheduler is not None else Scheduler()
+    c_qlog = client_qlog if client_qlog is not None else qlog
+    s_qlog = server_qlog if server_qlog is not None else qlog
 
-    def __init__(self, conn: Connection) -> None:
-        self.conn = conn
-        self._buffer: list[bytes] = []
+    raw_client = Connection(True, cfg, random.Random(seed * 8 + 1), 0.0, c_qlog)
+    raw_server = Connection(False, cfg, random.Random(seed * 8 + 2), 0.0, s_qlog)
+    client: ConnectionLike = wrap_client(raw_client) if wrap_client is not None else raw_client
+    server: ConnectionLike = wrap_server(raw_server) if wrap_server is not None else raw_server
 
-    def datagrams_to_send(self, now: float) -> list[bytes]:
-        if not self._buffer:
-            self._buffer = list(self.conn.datagrams_to_send(now))
-        return [self._buffer.pop(0)] if self._buffer else []
-
-    def receive_datagram(self, data: bytes, now: float) -> None:
-        self.conn.receive_datagram(data, now)
-
-    def next_timeout(self) -> float | None:
-        deadline = self.conn.next_timeout()
-        return None if deadline is None else deadline + _TIMER_EPSILON
-
-    def handle_timeout(self, now: float) -> None:
-        self.conn.handle_timeout(now)
-
-    def next_event(self) -> object | None:
-        return self.conn.next_event()
+    cs = link_cs if link_cs is not None else SimLink(
+        sched,
+        random.Random(seed * 8 + 3),
+        delay=delay,
+        loss=loss,
+        jitter=jitter,
+        reorder=reorder,
+        dup=dup,
+        rate_bps=rate_bps,
+        queue_limit=queue_limit,
+    )
+    sc = link_sc if link_sc is not None else SimLink(
+        sched,
+        random.Random(seed * 8 + 4),
+        delay=delay,
+        loss=loss if symmetric_loss else 0.0,
+        jitter=jitter if symmetric_loss else 0.0,
+        reorder=reorder if symmetric_loss else 0.0,
+        dup=dup if symmetric_loss else 0.0,
+        rate_bps=rate_bps if symmetric_rate else None,
+        queue_limit=queue_limit if symmetric_rate else None,
+    )
+    return Simulation(
+        client,
+        server,
+        cs,
+        sc,
+        sched,
+        watchdog_limit=watchdog_limit,
+        pace=True,
+        timer_epsilon=DEFAULT_TIMER_EPSILON,
+    )
 
 
 @dataclass(frozen=True)
@@ -85,83 +120,43 @@ def run_transfer(
     Every random source is derived from ``seed``: the payload itself and the two
     links, so the same arguments always produce the same run (and the same qlog).
     ``ok`` is True only when every expected stream arrived byte-exact with its FIN
-    before ``max_time`` virtual seconds. ``idle_timeout`` is only raised by lossy
-    tests where the PTO backoff cap (64 s) is larger than the default 30 s.
+    before ``max_time`` virtual seconds.
     """
     data_rng = random.Random(seed)
     payloads = [data_rng.randbytes(nbytes) for _ in range(streams)]
 
     qlog: list[dict[str, Any]] = []
     config = Config(encrypt=encrypt, idle_timeout=idle_timeout)
-    client = _TimerNudge(
-        Connection(
-            is_client=True,
-            config=config,
-            rng=random.Random(seed * 8 + 1),
-            now=0.0,
-            qlog=qlog.append,
-        )
-    )
-    server = _TimerNudge(
-        Connection(
-            is_client=False,
-            config=config,
-            rng=random.Random(seed * 8 + 2),
-            now=0.0,
-            qlog=qlog.append,
-        )
-    )
-
-    scheduler = Scheduler()
-    link_cs = SimLink(
-        scheduler,
-        random.Random(seed * 8 + 3),
-        lambda data: None,
+    sim = make_pair(
+        seed,
+        config=config,
         delay=delay,
         loss=loss,
         reorder=reorder,
         dup=dup,
+        qlog=qlog.append,
     )
-    link_sc = SimLink(
-        scheduler,
-        random.Random(seed * 8 + 4),
-        lambda data: None,
-        delay=delay,
-        loss=loss,
-        reorder=reorder,
-        dup=dup,
-    )
-    sim = Simulation(client, server, link_cs, link_sc, scheduler)
 
-    stream_ids = [client.conn.open_stream() for _ in range(streams)]
+    stream_ids = [sim.client.open_stream() for _ in range(streams)]
     for stream_id, payload in zip(stream_ids, payloads, strict=True):
-        client.conn.send(stream_id, payload, fin=True)
+        sim.client.send(stream_id, payload, fin=True)
 
     received: dict[int, bytearray] = {}
     finished: set[int] = set()
-    processed = 0
 
     def apply_events() -> None:
-        """Consume only new server events, so the completion check stays cheap."""
-        nonlocal processed
-        while processed < len(sim.server_events):
-            event = sim.server_events[processed]
-            processed += 1
+        for event in sim.drain_server_events():
             if isinstance(event, StreamData):
                 received.setdefault(event.stream_id, bytearray()).extend(event.data)
                 if event.fin:
                     finished.add(event.stream_id)
+        sim.drain_client_events()
 
     def done(_sim: Simulation) -> bool:
         apply_events()
         return all(stream_id in finished for stream_id in stream_ids)
 
-    old_watchdog = sim_runner.WATCHDOG_LIMIT
-    sim_runner.WATCHDOG_LIMIT = _WATCHDOG_LIMIT
-    try:
-        completed = sim.run_until(done, max_time)
-    finally:
-        sim_runner.WATCHDOG_LIMIT = old_watchdog
+    completed = sim.run_until(done, max_time)
     apply_events()
 
     received_bytes = {
@@ -173,7 +168,7 @@ def run_transfer(
     )
     return TransferResult(
         ok=ok,
-        elapsed_virtual=scheduler.now,
+        elapsed_virtual=sim.scheduler.now,
         received=received_bytes,
         qlog=qlog,
     )

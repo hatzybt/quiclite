@@ -39,11 +39,10 @@ from quiclite.io.api import QuicConnection, QuicServer, connect, serve
 from quiclite.wire.header import FLAG_HANDSHAKE, FLAG_ONE_RTT, decode_packet
 from tools.apps.mitm_demo import MARKER, run_mitm
 from tools.lossy_proxy import LossyProxy
-from tools.sim import runner as sim_runner
 from tools.sim.clock import Scheduler
 from tools.sim.link import SimLink
 from tools.sim.runner import Simulation
-from tools.sim.scenario import _TimerNudge
+from tools.sim.scenario import make_pair
 from tools.tcp_baseline import single_mux
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -272,8 +271,8 @@ class HolDemoEngine:
         # QUIC-lite simulator state
         self._scheduler: Scheduler | None = None
         self._hook: DropHook | None = None
-        self._client: _TimerNudge | None = None
-        self._server: _TimerNudge | None = None
+        self._client: Connection | None = None
+        self._server: Connection | None = None
         self._sim: Simulation | None = None
         self._quic_stream_ids: list[int] = []
         self._quic_sent_times: dict[int, deque[float]] = {}
@@ -329,28 +328,20 @@ class HolDemoEngine:
         self._hook = DropHook(float("inf"), target_sid)
         q_cfg = Config()
         qlog_sink = self._hook.sink(lambda _entry: None)
-        self._client = _TimerNudge(
-            Connection(True, q_cfg, random.Random(cfg.seed * 8 + 1), 0.0, qlog_sink)
-        )
-        self._server = _TimerNudge(
-            Connection(False, q_cfg, random.Random(cfg.seed * 8 + 2), 0.0)
-        )
         delay_s = cfg.rtt_ms / 2000.0
-        link_cs = SimLink(
-            self._scheduler,
-            random.Random(cfg.seed * 8 + 3),
-            lambda _d: None,
+        self._sim = make_pair(
+            cfg.seed,
+            config=q_cfg,
             delay=delay_s,
             rate_bps=cfg.link_mbit * 1_000_000.0,
+            symmetric_rate=False,
+            client_qlog=qlog_sink,
+            scheduler=self._scheduler,
+            watchdog_limit=500_000,
         )
-        link_sc = SimLink(
-            self._scheduler,
-            random.Random(cfg.seed * 8 + 4),
-            lambda _d: None,
-            delay=delay_s,
-        )
-        link_cs.filters.append(self._hook.filter)
-        self._sim = Simulation(self._client, self._server, link_cs, link_sc, self._scheduler)
+        self._sim.link_cs.filters.append(self._hook.filter)
+        self._client = self._sim.client
+        self._server = self._sim.server
 
     async def _start_tcp(self) -> None:
         self._tcp_server = await single_mux.run_server(0)
@@ -566,25 +557,18 @@ class HolDemoEngine:
         if self._client is None or self._scheduler is None:
             return
         for idx, sid in enumerate(self._quic_stream_ids):
-            self._client.conn.send(sid, payload)
+            self._client.send(sid, payload)
             self._quic_sent_times[sid].append(send_time)
             self.quic_sent[idx] += 1
 
     def _advance_quic(self, target_t: float) -> None:
         if self._sim is None or self._server is None or self._scheduler is None:
             return
-        if target_t > self._scheduler.now:
-            self._scheduler.at(target_t, lambda: None)
-        old_watchdog = sim_runner.WATCHDOG_LIMIT
-        sim_runner.WATCHDOG_LIMIT = 500_000
-        try:
-            self._sim.run_until(lambda sim: sim.scheduler.now >= target_t, target_t + 2.0)
-        finally:
-            sim_runner.WATCHDOG_LIMIT = old_watchdog
+        self._sim.advance_to(target_t)
 
         msg_size = self.config.message_bytes
-        pending_events = list(self._sim.server_events)
-        self._sim.server_events.clear()
+        pending_events = self._sim.drain_server_events()
+        self._sim.drain_client_events()
         for event in pending_events:
             if isinstance(event, StreamData):
                 sid = event.stream_id
@@ -743,8 +727,8 @@ class CongestionEngine:
         self.log_lines: deque[dict[str, Any]] = deque(maxlen=40)
 
         self._scheduler: Scheduler | None = None
-        self._client: _TimerNudge | None = None
-        self._server: _TimerNudge | None = None
+        self._client: Connection | None = None
+        self._server: Connection | None = None
         self._link_cs: SimLink | None = None
         self._sim: Simulation | None = None
         self._stream_id: int = 0
@@ -810,26 +794,27 @@ class CongestionEngine:
 
         self._scheduler = Scheduler()
         cfg = Config()
-        self._client = _TimerNudge(
-            Connection(True, cfg, random.Random(101), 0.0, self._on_qlog)
-        )
-        self._server = _TimerNudge(Connection(False, cfg, random.Random(102), 0.0))
         delay_s = float(spec["rtt_ms"]) / 2000.0
-        self._link_cs = SimLink(
-            self._scheduler,
-            random.Random(103),
-            lambda _d: None,
+        self._sim = make_pair(
+            12,
+            config=cfg,
             delay=delay_s,
             loss=float(spec["loss"]),
             rate_bps=float(spec["rate_mbit"]) * 1_000_000.0,
             queue_limit=spec["queue_limit"],
+            symmetric_loss=False,
+            symmetric_rate=False,
+            client_qlog=self._on_qlog,
+            scheduler=self._scheduler,
+            watchdog_limit=400_000,
         )
+        self._client = self._sim.client
+        self._server = self._sim.server
+        self._link_cs = self._sim.link_cs
         self._link_cs.filters.append(self._manual_filter)
-        link_sc = SimLink(self._scheduler, random.Random(104), lambda _d: None, delay=delay_s)
-        self._sim = Simulation(self._client, self._server, self._link_cs, link_sc, self._scheduler)
-        self._stream_id = self._client.conn.open_stream()
+        self._stream_id = self._client.open_stream()
         # Prime the pipe with initial bulk data
-        self._client.conn.send(self._stream_id, bytes(131072))
+        self._client.send(self._stream_id, bytes(131072))
         self.log_lines.append(
             {"t": 0.0, "kind": "start", "text": f"Started preset: {spec['label']}"}
         )
@@ -897,25 +882,14 @@ class CongestionEngine:
 
                 self.virtual_now += dt
                 # Keep stream fed so cwnd continuously probes bandwidth
-                if not self._client.conn.streams.has_pending():
-                    self._client.conn.send(self._stream_id, bytes(65536))
-                if self._scheduler is not None and self.virtual_now > self._scheduler.now:
-                    self._scheduler.at(self.virtual_now, lambda: None)
+                if not self._client.streams.has_pending():
+                    self._client.send(self._stream_id, bytes(65536))
+                self._sim.advance_to(self.virtual_now)
 
-                old_wd = sim_runner.WATCHDOG_LIMIT
-                sim_runner.WATCHDOG_LIMIT = 400_000
-                try:
-                    self._sim.run_until(
-                        lambda sim: sim.scheduler.now >= self.virtual_now, self.virtual_now + 2.0
-                    )
-                finally:
-                    sim_runner.WATCHDOG_LIMIT = old_wd
-
-                for ev in self._sim.server_events:
+                for ev in self._sim.drain_server_events():
                     if isinstance(ev, StreamData):
                         self._delivered_bytes += len(ev.data)
-                self._sim.server_events.clear()
-                self._sim.client_events.clear()
+                self._sim.drain_client_events()
         except asyncio.CancelledError:
             return
 
@@ -1268,8 +1242,8 @@ class PlaygroundEngine:
 
         # Sim mode handles
         self._scheduler: Scheduler | None = None
-        self._client: _TimerNudge | None = None
-        self._server: _TimerNudge | None = None
+        self._client: Connection | None = None
+        self._server: Connection | None = None
         self._link_cs: SimLink | None = None
         self._link_sc: SimLink | None = None
         self._sim: Simulation | None = None
@@ -1357,44 +1331,25 @@ class PlaygroundEngine:
         cfg = self.config
         self._scheduler = Scheduler()
         q_cfg = Config()
-        self._client = _TimerNudge(
-            Connection(
-                True,
-                q_cfg,
-                random.Random(cfg.seed * 10 + 1),
-                0.0,
-                lambda e: self._record_qlog("client", e),
-            )
-        )
-        self._server = _TimerNudge(
-            Connection(
-                False,
-                q_cfg,
-                random.Random(cfg.seed * 10 + 2),
-                0.0,
-                lambda e: self._record_qlog("server", e),
-            )
-        )
         delay_s = cfg.rtt_ms / 2000.0
-        self._link_cs = SimLink(
-            self._scheduler,
-            random.Random(cfg.seed * 10 + 3),
-            lambda _d: None,
+        self._sim = make_pair(
+            cfg.seed,
+            config=q_cfg,
             delay=delay_s,
             loss=cfg.loss_pct / 100.0,
             jitter=cfg.jitter_ms / 1000.0,
             reorder=cfg.reorder_pct / 100.0,
             rate_bps=cfg.rate_mbit * 1_000_000.0,
+            symmetric_rate=False,
+            client_qlog=lambda e: self._record_qlog("client", e),
+            server_qlog=lambda e: self._record_qlog("server", e),
+            scheduler=self._scheduler,
+            watchdog_limit=200_000,
         )
-        self._link_sc = SimLink(
-            self._scheduler,
-            random.Random(cfg.seed * 10 + 4),
-            lambda _d: None,
-            delay=delay_s,
-            loss=cfg.loss_pct / 100.0,
-            jitter=cfg.jitter_ms / 1000.0,
-            reorder=cfg.reorder_pct / 100.0,
-        )
+        self._client = self._sim.client
+        self._server = self._sim.server
+        self._link_cs = self._sim.link_cs
+        self._link_sc = self._sim.link_sc
 
         def filter_cs(data: bytes, now: float) -> bytes | None:
             if self._drop_next:
@@ -1410,12 +1365,9 @@ class PlaygroundEngine:
 
         self._link_cs.filters.append(filter_cs)
         self._link_sc.filters.append(filter_sc)
-        self._sim = Simulation(
-            self._client, self._server, self._link_cs, self._link_sc, self._scheduler
-        )
         # Complete initial handshake immediately in sim time
         self._sim.run_until(
-            lambda _s: self._client is not None and self._client.conn._handshake_done_emitted, 5.0
+            lambda _s: self._client is not None and self._client._handshake_done_emitted, 5.0
         )
         self.elapsed = self._scheduler.now
         self.handshake_done = True
@@ -1501,16 +1453,7 @@ class PlaygroundEngine:
                 if self._sim is None or self._scheduler is None:
                     continue
                 self.elapsed += dt
-                if self.elapsed > self._scheduler.now:
-                    self._scheduler.at(self.elapsed, lambda: None)
-                old_wd = sim_runner.WATCHDOG_LIMIT
-                sim_runner.WATCHDOG_LIMIT = 200_000
-                try:
-                    self._sim.run_until(
-                        lambda sim: sim.scheduler.now >= self.elapsed, self.elapsed + 1.0
-                    )
-                finally:
-                    sim_runner.WATCHDOG_LIMIT = old_wd
+                self._sim.advance_to(self.elapsed, slack=1.0)
                 self._drain_sim_events()
         except asyncio.CancelledError:
             return
@@ -1518,7 +1461,7 @@ class PlaygroundEngine:
     def _drain_sim_events(self) -> None:
         if self._sim is None:
             return
-        for ev in self._sim.server_events:
+        for ev in self._sim.drain_server_events():
             if isinstance(ev, StreamData):
                 preview = ev.data[:120].decode("utf-8", errors="replace")
                 self.messages.append(
@@ -1535,11 +1478,9 @@ class PlaygroundEngine:
                         ),
                     }
                 )
-        self._sim.server_events.clear()
-        for ev in self._sim.client_events:
+        for ev in self._sim.drain_client_events():
             if isinstance(ev, HandshakeDone):
                 self.handshake_done = True
-        self._sim.client_events.clear()
 
     async def stop(self) -> None:
         self.running = False
@@ -1613,7 +1554,7 @@ class PlaygroundEngine:
         if self.config.mode == "udp" and self._udp_client is not None:
             self._udp_client.send(stream_id, payload, fin=fin)
         elif self._client is not None:
-            self._client.conn.send(stream_id, payload, fin=fin)
+            self._client.send(stream_id, payload, fin=fin)
             if self._scheduler is not None:
                 wake = max(self.elapsed, self._scheduler.now) + 0.001
                 self._scheduler.at(wake, lambda: None)
@@ -1626,7 +1567,7 @@ class PlaygroundEngine:
         if self.config.mode == "udp" and self._udp_client is not None:
             conn = self._udp_client.driver.conn  # type: ignore[attr-defined]
         elif self._client is not None:
-            conn = self._client.conn
+            conn = self._client
         recovery = conn.recovery if conn is not None else None
         return {
             "running": self.running,

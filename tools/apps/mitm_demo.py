@@ -52,10 +52,9 @@ from quiclite.core.connection import Connection  # noqa: E402
 from quiclite.core.interfaces import Config, StreamData  # noqa: E402
 from quiclite.wire.frames import CryptoFrame, decode_frames  # noqa: E402
 from quiclite.wire.header import FLAG_HANDSHAKE, decode_packet  # noqa: E402
-from tools.sim import runner as sim_runner  # noqa: E402
 from tools.sim.clock import Scheduler  # noqa: E402
 from tools.sim.link import SimLink  # noqa: E402
-from tools.sim.scenario import _TimerNudge  # noqa: E402
+from tools.sim.runner import Simulation  # noqa: E402
 
 MARKER = b"SECRET-MARKER-do-not-leak"
 DELAY = 0.025  # one-way link delay, as in the other simulator tests
@@ -115,13 +114,13 @@ def run_mitm(seed: int = 42, marker: bytes = MARKER, max_time: float = MAX_TIME)
     """Run one attack: real client -> proxy -> real server, and the reply back."""
     scheduler = Scheduler()
     config = Config()
-    real_client = _TimerNudge(Connection(True, config, random.Random(seed * 10 + 1), 0.0))
-    proxy_server = _TimerNudge(Connection(False, config, random.Random(seed * 10 + 2), 0.0))
-    proxy_client = _TimerNudge(Connection(True, config, random.Random(seed * 10 + 3), 0.0))
-    real_server = _TimerNudge(Connection(False, config, random.Random(seed * 10 + 4), 0.0))
+    real_client = Connection(True, config, random.Random(seed * 10 + 1), 0.0)
+    proxy_server = Connection(False, config, random.Random(seed * 10 + 2), 0.0)
+    proxy_client = Connection(True, config, random.Random(seed * 10 + 3), 0.0)
+    real_server = Connection(False, config, random.Random(seed * 10 + 4), 0.0)
 
     def link(rng_seed: int) -> SimLink:
-        return SimLink(scheduler, random.Random(rng_seed), lambda data: None, delay=DELAY)
+        return SimLink(scheduler, random.Random(rng_seed), delay=DELAY)
 
     to_proxy = link(seed * 10 + 5)  # client  -> proxy (server side)
     from_proxy = link(seed * 10 + 6)  # proxy   -> client
@@ -137,8 +136,8 @@ def run_mitm(seed: int = 42, marker: bytes = MARKER, max_time: float = MAX_TIME)
     to_server.filters.append(_capture_hello(hellos, "proxy"))
 
     # The application: the real client sends the marker, the real server answers it.
-    client_stream = real_client.conn.open_stream()
-    real_client.conn.send(client_stream, marker, fin=True)
+    client_stream = real_client.open_stream()
+    real_client.send(client_stream, marker, fin=True)
 
     attacker_saw = bytearray()
     server_got = bytearray()
@@ -146,104 +145,45 @@ def run_mitm(seed: int = 42, marker: bytes = MARKER, max_time: float = MAX_TIME)
     state: dict[str, bool] = {"server_fin": False, "client_fin": False}
     upstream: dict[str, int] = {}  # proxy stream id towards the server, per client stream
 
-    def drain_proxy_server() -> None:
-        """Events of the proxy's server-side connection: the plaintext the attacker reads."""
-        while (event := proxy_server.next_event()) is not None:
-            if not isinstance(event, StreamData):
-                continue
-            attacker_saw.extend(event.data)
-            upstream.setdefault(str(event.stream_id), proxy_client.conn.open_stream())
-            proxy_client.conn.send(upstream[str(event.stream_id)], event.data, fin=event.fin)
-
-    def drain_proxy_client() -> None:
-        """Events of the proxy's client-side connection: the reply, copied back to the client."""
-        while (event := proxy_client.next_event()) is not None:
-            if not isinstance(event, StreamData):
-                continue
-            back = int(next(key for key, value in upstream.items() if value == event.stream_id))
-            proxy_server.conn.send(back, event.data, fin=event.fin)
-
-    def drain_server() -> None:
-        """The real server: it receives the marker and answers on the same stream."""
-        while (event := real_server.next_event()) is not None:
-            if not isinstance(event, StreamData):
-                continue
-            server_got.extend(event.data)
-            if event.fin:
-                state["server_fin"] = True
-                real_server.conn.send(
-                    event.stream_id, b"ROGER-" + str(len(event.data)).encode(), fin=True
-                )
-
-    def drain_client() -> None:
-        """The real client: it receives the server's answer through the attacker."""
-        while (event := real_client.next_event()) is not None:
-            if isinstance(event, StreamData):
-                client_got.extend(event.data)
-                if event.fin:
-                    state["client_fin"] = True
-
     hops = [
         (real_client, to_proxy),
         (proxy_server, from_proxy),
         (proxy_client, to_server),
         (real_server, from_server),
     ]
+    sim = Simulation.from_hops(hops, scheduler)
 
-    def step(now: float) -> None:
-        for endpoint, link_out in hops:
-            for datagram in endpoint.datagrams_to_send(now):
-                link_out.send(datagram, now)
-        drain_proxy_server()
-        drain_proxy_client()
-        drain_server()
-        drain_client()
-
-    def done() -> bool:
+    def pump_and_done(s: Simulation) -> bool:
+        for event in s.drain_events(1):  # proxy_server: plaintext the attacker reads
+            if isinstance(event, StreamData):
+                attacker_saw.extend(event.data)
+                upstream.setdefault(str(event.stream_id), proxy_client.open_stream())
+                proxy_client.send(upstream[str(event.stream_id)], event.data, fin=event.fin)
+        for event in s.drain_events(2):  # proxy_client: reply copied back to client
+            if isinstance(event, StreamData):
+                back = int(next(key for key, value in upstream.items() if value == event.stream_id))
+                proxy_server.send(back, event.data, fin=event.fin)
+        for event in s.drain_events(3):  # real_server: receives marker and answers
+            if isinstance(event, StreamData):
+                server_got.extend(event.data)
+                if event.fin:
+                    state["server_fin"] = True
+                    real_server.send(
+                        event.stream_id, b"ROGER-" + str(len(event.data)).encode(), fin=True
+                    )
+        for event in s.drain_events(0):  # real_client: receives reply through attacker
+            if isinstance(event, StreamData):
+                client_got.extend(event.data)
+                if event.fin:
+                    state["client_fin"] = True
         return state["server_fin"] and state["client_fin"]
 
-    old_watchdog = sim_runner.WATCHDOG_LIMIT
-    sim_runner.WATCHDOG_LIMIT = 1_000_000
-    completed = False
-    same_time_steps = 0
-    try:
-        while True:
-            now = scheduler.now
-            step(now)
-            if done():
-                completed = True
-                break
-            if now > max_time:
-                break
-            scheduled = scheduler.peek()
-            deadlines = [endpoint.next_timeout() for endpoint, _ in hops]
-            candidates = [item for item in (scheduled, *deadlines) if item is not None]
-            if not candidates:
-                break
-            next_time = max(now, min(candidates))
-            if scheduled is not None and scheduled <= next_time:
-                scheduler.pop_next()  # a datagram arrival is due
-            else:
-                def fire(time: float = next_time, due: list[float | None] = deadlines) -> None:
-                    for (endpoint, _), deadline in zip(hops, due, strict=True):
-                        if deadline is not None and deadline <= time:
-                            endpoint.handle_timeout(time)
+    completed = sim.run_until(pump_and_done, max_time)
 
-                scheduler.at(next_time, fire)
-                scheduler.pop_next()
-            if scheduler.now > now:
-                same_time_steps = 0
-            else:
-                same_time_steps += 1
-                if same_time_steps >= sim_runner.WATCHDOG_LIMIT:
-                    raise RuntimeError("busy loop in the MITM demo")
-    finally:
-        sim_runner.WATCHDOG_LIMIT = old_watchdog
-
-    client_keys = real_client.conn.handshake.keys
-    server_keys = real_server.conn.handshake.keys
-    proxy_server_keys = proxy_server.conn.handshake.keys
-    proxy_client_keys = proxy_client.conn.handshake.keys
+    client_keys = real_client.handshake.keys
+    server_keys = real_server.handshake.keys
+    proxy_server_keys = proxy_server.handshake.keys
+    proxy_client_keys = proxy_client.handshake.keys
     for name, keys in (
         ("client", client_keys),
         ("server", server_keys),

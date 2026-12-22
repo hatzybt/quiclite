@@ -10,16 +10,11 @@ Both sides must emit HandshakeDone. Recovery needs roughly one PTO, so the
 """
 from __future__ import annotations
 
-import random
-
 import pytest
 
-from quiclite.core.connection import Connection
 from quiclite.core.interfaces import Config, HandshakeDone
-from tools.sim.clock import Scheduler
-from tools.sim.link import Filter, SimLink
-from tools.sim.runner import Simulation
-from tools.sim.scenario import _TimerNudge
+from tools.sim.link import Filter
+from tools.sim.scenario import make_pair
 
 DELAY = 0.025
 MAX_TIME = 3.0
@@ -44,32 +39,21 @@ def _handshake_done(events: list[object]) -> bool:
 
 
 def _run_handshake(seed: int, lossy_side: str) -> tuple[bool, float, list[float]]:
-    config = Config()  # encrypted by default
-    client = _TimerNudge(Connection(True, config, random.Random(seed * 8 + 1), 0.0))
-    server = _TimerNudge(Connection(False, config, random.Random(seed * 8 + 2), 0.0))
-
-    scheduler = Scheduler()
-    link_cs = SimLink(
-        scheduler, random.Random(seed * 8 + 3), lambda data: None, delay=DELAY
-    )
-    link_sc = SimLink(
-        scheduler, random.Random(seed * 8 + 4), lambda data: None, delay=DELAY
-    )
+    sim = make_pair(seed, config=Config(), delay=DELAY)
 
     drop, dropped_at = _drop_first()
     if lossy_side == "client datagram":
-        link_cs.filters.append(drop)
+        sim.link_cs.filters.append(drop)
     elif lossy_side == "server reply":
-        link_sc.filters.append(drop)
+        sim.link_sc.filters.append(drop)
     else:
         raise AssertionError(f"unknown lossy side: {lossy_side}")
 
-    sim = Simulation(client, server, link_cs, link_sc, scheduler)
     completed = sim.run_until(
         lambda s: _handshake_done(s.client_events) and _handshake_done(s.server_events),
         MAX_TIME,
     )
-    return completed, scheduler.now, dropped_at
+    return completed, sim.scheduler.now, dropped_at
 
 
 @pytest.mark.parametrize("lossy_side", ["client datagram", "server reply"])

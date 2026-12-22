@@ -13,7 +13,7 @@ QUIC-lite was verified across four progressively realistic layers before taking 
 | Layer | Tool / Suite | Evidence |
 | --- | --- | --- |
 | **1. Static & architecture checks** | `ruff`, `mypy`, `tools/check_imports.py` | 0 lint errors, 0 type errors, strict Sans-I/O separation (`wire/` and `core/` never import `socket`, `asyncio`, `time`, or `random`) |
-| **2. Unit, fuzz, and protocol tests** | `pytest` (R1–R8, E1–E5, C1–C4) | **685 passing tests**, including 10,000+ Hypothesis wire-codec fuzz cases (R1), bit-flip/replay/MITM checks (E1–E5), and NewReno invariants (C1–C4) |
+| **2. Unit, fuzz, and protocol tests** | `pytest` (R1–R8, E1–E5, C1–C4) | **687 passing tests**, including 10,000+ Hypothesis wire-codec fuzz cases (R1), bit-flip/replay/MITM checks (E1–E5), and NewReno invariants (C1–C4) |
 | **3. Deterministic simulator soak** | `tools/soak.py` | **2 × 1,000 seeds (0 failures)** across 0–20 % loss, 5 % reorder, 2 % duplication, 1–4 streams, 10 KB–1 MB per stream, all byte-exact (Gate G5) |
 | **4. Real Linux `netem` benchmarks** | `bench/run.py`, `bench/first_run.py`, `bench/plot.py` | **1,244 real Linux `netem` runs** comparing QUIC-lite over real UDP against TLS-over-TCP single connection (`tcp_single`) and parallel connections (`tcp_parallel`) (Gate G6) |
 
@@ -134,7 +134,7 @@ H5 transfers 50 MB on 1 stream over the 20 Mbit/s, 50 ms RTT link at 0 %, 1 %, a
 
 ### 7.1 What This Project Achieved
 
-1. **Complete, verified QUIC-lite core over UDP:** Implemented wire codecs, independent multi-stream multiplexing with round-robin fairness and RFC 9000 receive-window accounting, RFC 9002 loss detection/PTO/NewReno congestion control, X25519 + HKDF-SHA256 + AES-128-GCM encryption with optional Ed25519 pinning, and an `asyncio` UDP I/O layer—verified by **685 automated tests** and **2,000 zero-failure soak seeds**.
+1. **Complete, verified QUIC-lite core over UDP:** Implemented wire codecs, independent multi-stream multiplexing with round-robin fairness and RFC 9000 receive-window accounting, RFC 9002 loss detection/PTO/NewReno congestion control, X25519 + HKDF-SHA256 + AES-128-GCM encryption with optional Ed25519 pinning, and an `asyncio` UDP I/O layer—verified by **687 automated tests** and **2,000 zero-failure soak seeds**.
 2. **Measured proof of core QUIC properties on real Linux `netem`:**
    - **1-RTT handshake advantage (H4):** 160.0 ms vs 258.6 ms TCP+TLS 1.3 at 100 ms RTT.
    - **Textbook NewReno congestion control (C3):** 28 clean 50 % `cwnd` cuts and 2.331 Mbit/s matching Mathis theory within 0.4 %.

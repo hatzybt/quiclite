@@ -2,7 +2,7 @@
 
 > **Owner:** Role B (Streams & Multiplexing) — Task `B-W7-01`
 > **Assignment mapping:** Feeds **Chương 3 — Member B (Chi tiết cài đặt phân hệ luồng dữ liệu)**.
-> **Primary sources:** `docs/spec/03-algorithms.md` §5, `docs/adr/0010-open-stream-pto-tail-probes.md`, `docs/adr/0011-stream-cap-and-highest-offset-recv-window.md`, `src/quiclite/core/streams/`, `docs/report/profile-notes-B.md`.
+> **Primary sources:** `docs/spec/03-algorithms.md` §5, `docs/adr/0010-open-stream-pto-tail-probes.md`, `docs/adr/0011-stream-cap-and-highest-offset-recv-window.md`, `docs/adr/0013-architecture-deepening.md`, `src/quiclite/core/streams/manager.py`, `docs/report/profile-notes-B.md`.
 
 ---
 
@@ -11,8 +11,8 @@
 In TCP, the transport layer knows nothing about application messages or logical channels—it maintains one contiguous sequence number space `[0, N)`. If byte `1000` is lost, bytes `2000..10000` cannot be delivered to the application even if they belong to completely independent requests.
 
 QUIC-lite replaces that single byte space with an arbitrary set of independent **bidirectional streams** managed by `StreamManager` (`src/quiclite/core/streams/manager.py`). Each stream $s$ has:
-- its own independent send byte space (`SendStream`, offsets starting at `0`),
-- its own independent receive reassembly buffer (`RecvStream`, offsets starting at `0`), and
+- its own independent send byte space (`_SendState`, offsets starting at `0`),
+- its own independent receive reassembly buffer (`_RecvState`, offsets starting at `0`), and
 - its own `FIN` boundary (`final_size`).
 
 Because `STREAM` frames carry `(stream_id, offset, length, fin)`, packets belonging to stream `4` or stream `8` are reassembled and delivered to the application immediately—even while stream `0` is waiting one RTT for a lost packet to be retransmitted.
@@ -21,10 +21,11 @@ Because `STREAM` frames carry `(stream_id, offset, length, fin)`, packets belong
 
 ## 2. Internal Data Structures
 
-### 2.1 `SendStream` (`src/quiclite/core/streams/send_stream.py`)
+### 2.1 `_SendState` (in `src/quiclite/core/streams/manager.py`, folded per ADR 0013)
 
-`SendStream` stores unacknowledged outgoing bytes in a single compacting `bytearray` (`_data`) anchored at `_base_offset`, paired with two sorted disjoint interval lists:
+`_SendState` stores unacknowledged outgoing bytes in a single compacting `bytearray` (`_data`) anchored at `_base_offset`, paired with sorted disjoint interval lists:
 - `_pending`: `[[start, end), ...]` ranges waiting to be sent (either fresh writes or lost ranges re-queued by `on_lost`).
+- `_retransmit`: `[[start, end), ...]` subset of `_pending` previously sent and declared lost (prioritized ahead of fresh data).
 - `_acked`: `[[start, end), ...]` ranges confirmed received by peer `ACK` frames.
 
 ```text
@@ -39,11 +40,11 @@ _pending:                                          [E .................. W)
 1. **Zero-copy slicing (`pop`):** `pop(max_len)` always pops from the first interval `_pending[0]` using `memoryview(self._data)[rel_start:rel_end].tobytes()` to avoid temporary `bytearray` copies. When `chunk_end == _final_size` and `_fin_pending` is set, the frame carries `fin=True` and clears `_fin_pending`. If all data was already popped before `write(b"", fin=True)`, `pop()` emits an empty FIN-only frame `(final_size, b"", True)`.
 2. **Prefix compaction (`on_acked`):** Whenever `_acked[0][0] == 0`, every byte up to `acked_prefix = min(_acked[0][1], total_written)` is permanently delivered and deleted from the front of `_data`, advancing `_base_offset`. Thus memory stays proportional to bytes in flight, not total transfer size.
 3. **Selective loss re-queue (`on_lost`):** When `Recovery` declares a packet lost, `on_lost(offset, length, fin)` walks `_acked` and inserts **only the unacknowledged sub-ranges** of `[offset, offset + length)` back into `_pending`. If a lost frame carried `fin=True` and `_fin_acked` is still `False`, `_fin_pending` is restored to `True` so FIN is never lost permanently.
-4. **Tail-loss probing (`oldest_unacked`, ADR 0003 & ADR 0010):** For PTO tail probes, `oldest_unacked(max_len)` returns the lowest unacknowledged byte span (or a FIN-only frame if all bytes are acked but FIN is not) **without modifying `_pending`**, so the original packet remains tracked in flight alongside the probe. This works on both finished (`fin=True`) and still-open (`fin=False`) streams.
+4. **Tail-loss probing (`oldest_unacked`, ADRs 0003, 0010, 0013):** For PTO tail probes, `StreamManager.oldest_unacked(max_bytes)` returns the lowest unacknowledged byte span sized to fit an encoded `STREAM` frame within `max_bytes` (or a FIN-only frame if all bytes are acked but FIN is not) **without modifying `_pending`**, so the original packet remains tracked in flight alongside the probe. This works on both finished (`fin=True`) and still-open (`fin=False`) streams.
 
-### 2.2 `RecvStream` (`src/quiclite/core/streams/recv_stream.py`)
+### 2.2 `_RecvState` (in `src/quiclite/core/streams/manager.py`, folded per ADR 0013)
 
-`RecvStream` reassembles arbitrary out-of-order, overlapping, or duplicated `STREAM` frames:
+`_RecvState` reassembles arbitrary out-of-order, overlapping, or duplicated `STREAM` frames:
 
 ```text
 Offset:   0        read_offset          gap        buffered OOO       highest_offset
@@ -62,7 +63,7 @@ Offset:   0        read_offset          gap        buffered OOO       highest_of
 
 `StreamManager.pop_frames(max_bytes)` packs `STREAM` frames whose total encoded wire size never exceeds `max_bytes`, using a two-phase priority scheduler:
 
-1. **Phase 1 — Retransmissions first (`_pop_retransmits`):** Any stream whose `_pending` overlaps `self._sent[stream_id]` (or whose `_fin_pending` is set while `stream_id in self._sent_fin`) is served first in ascending `stream_id` order. Prioritizing lost ranges minimizes tail latency and clears receive-buffer gaps quickly.
+1. **Phase 1 — Retransmissions first (`_pop_retransmits`):** Any stream with ranges in `_retransmit` (or `_fin_retransmit` set) is served first in ascending `stream_id` order. Prioritizing lost ranges minimizes tail latency and clears receive-buffer gaps quickly.
 2. **Phase 2 — Round-robin fresh data (`_pop_new_round_robin`):** Remaining packet budget is distributed round-robin across streams with fresh data, advancing one chunk per stream per turn and persisting the cursor `self._rr_last` across `pop_frames()` calls. Even if stream `0` queues 10 MB before stream `4` queues 1 KB, stream `4` is never starved.
 3. **Exact wire-budget accounting (`_pop_one`):** Every popped frame subtracts `1 + varint_size(stream_id) + varint_size(offset) + varint_size(len)` from the remaining budget, guaranteeing `sum(encoded_size(f)) <= max_bytes` for all datagram sizes (including large payloads needing 4- or 8-byte length varints).
 
@@ -96,7 +97,7 @@ The following trace was generated directly by `StreamManager` (`src/quiclite/cor
      ```
    - **Zero HoL blocking:** Streams `4` and `8` deliver immediately despite stream `0`'s loss.
 3. **Sender processes loss of Packet 1 (`on_frames_lost`) and ACKs of Packets 2 & 3 (`on_frames_acked`):**
-   - `SendStream(0)` re-inserts `[0, 20)` into `_pending` (which overlaps `_sent[0]`, flagging stream `0` as a retransmission).
+   - Stream `0`'s `_SendState` re-inserts `[0, 20)` into `_pending` and `_retransmit`, flagging stream `0` as a retransmission.
 4. **Next `pop_frames(25)` call (retransmit priority):**
    - Even though the round-robin cursor `_rr_last` is at stream `8`, Phase 1 (`_pop_retransmits`) runs first and emits:
      ```python

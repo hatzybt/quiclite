@@ -111,12 +111,12 @@ QUIC-lite explicitly demonstrates both the attack and the fix (`tools/apps/mitm_
 
 ---
 
-## 7. Async UDP I/O Layer (`src/quiclite/io/`)
+## 7. Async UDP I/O Layer (`src/quiclite/io/api.py`)
 
-The I/O layer wraps the sans-I/O `Connection` in ~442 lines of `asyncio`:
-- **`ConnectionDriver` (`endpoint.py`):** Owns one `Connection`, one UDP transport, and one `asyncio.TimerHandle` driven strictly by `loop.time()` (avoiding clock drift between `now` and `call_at`). Only updates `peer_addr` after a packet is accepted (`packets_received` increases), preventing off-path address hijacking.
-- **`ServerEndpoint` (`endpoint.py`):** Demultiplexes incoming UDP datagrams by 8-byte `cid` on a single socket, validates `ClientHello` before allocating a driver (capping `max_connections = 1024`), and auto-removes drivers via `_drop_driver` on close/idle timeout.
-- **Public API (`api.py`):** Exposes `await serve(addr, config)` and `await connect(addr, config)` returning `QuicConnection` (`open_stream`, `send`, `recv_event`, `close`). `connect()` selects `AF_INET`/`AF_INET6` cleanly and binds `driver.peer_addr` to `transport.get_extra_info("peername")` so hostname targets like `("localhost", port)` work without `ValueError` (`AUD-09`).
+The I/O layer wraps the sans-I/O `Connection` directly inside `src/quiclite/io/api.py` (folding `endpoint.py` into `api.py` per ADR 0013):
+- **`QuicConnection` (`api.py`):** Owns one `Connection`, one UDP transport, and one `asyncio.TimerHandle` driven strictly by `loop.time()` (avoiding clock drift between `now` and `call_at`). Only updates `peer_addr` after a packet is accepted (`packets_received` increases), preventing off-path address hijacking. Exposes `open_stream`, `send`, `recv_event`, and `close`.
+- **`QuicServer` (`api.py`):** Demultiplexes incoming UDP datagrams by 8-byte `cid` on a single socket, validates `ClientHello` before allocating a `QuicConnection` (capping `max_connections = 1024`), and auto-removes connections on close or idle timeout.
+- **Public entry points (`api.py`):** Exposes `await serve(addr, config)` and `await connect(addr, config)`. `connect()` selects `AF_INET`/`AF_INET6` cleanly and binds `peer_addr` to `transport.get_extra_info("peername")` so hostname targets like `("localhost", port)` work without `ValueError` (`AUD-09`).
 - **Measured loopback CPU ceiling (`docs/report/throughput-ceiling-e2e.md`):** On CPython 3.14 (Ryzen 7 4800HS), single-process end-to-end loopback throughput saturates 1 CPU core at **7.66 Mbit/s** (median of 3 × 20 MB runs), which sets a hard engineering boundary on benchmark link rates (detailed in Chapter 5).
 
 ---

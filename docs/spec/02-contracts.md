@@ -172,11 +172,11 @@ def encode_frames(frames: Sequence[Frame]) -> bytes:
 """Shared types for core modules (owner A). FROZEN at end of week 1."""
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from quiclite.wire.frames import AckFrame, CryptoFrame, Frame, StreamFrame
+from quiclite.wire.frames import Frame
 
 QlogSink = Callable[[dict[str, Any]], None]
 
@@ -234,42 +234,11 @@ class Closed:
 
 
 Event = HandshakeDone | StreamData | Closed
-
-
-class StreamsLike(Protocol):
-    def open_stream(self) -> int: ...
-    def write(self, stream_id: int, data: bytes, fin: bool = False) -> None: ...
-    def has_pending(self) -> bool: ...
-    def pop_frames(self, max_bytes: int) -> list[StreamFrame]: ...
-    def on_stream_frame(self, frame: StreamFrame) -> None: ...
-    def read_ready(self) -> list[tuple[int, bytes, bool]]: ...
-    def on_frames_acked(self, frames: Sequence[Frame]) -> None: ...
-    def on_frames_lost(self, frames: Sequence[Frame]) -> None: ...
-
-
-class RecoveryLike(Protocol):
-    bytes_in_flight: int
-    cwnd: int
-    ssthresh: float
-    smoothed_rtt: float
-    probe_needed: bool
-
-    def on_packet_sent(
-        self, pn: int, now: float, size: int, ack_eliciting: bool, frames: Sequence[Frame]
-    ) -> None: ...
-    def on_ack_received(self, ack: AckFrame, now: float) -> AckResult: ...
-    def on_timeout(self, now: float) -> list[SentPacket]: ...
-    def next_timeout(self) -> float | None: ...
-    def can_send(self, size: int) -> bool: ...
-
-
-class HandshakeLike(Protocol):
-    def start(self) -> list[CryptoFrame]: ...
-    def on_crypto(self, frame: CryptoFrame) -> list[CryptoFrame]: ...
+# Unused StreamsLike / RecoveryLike / HandshakeLike stubs pruned per ADR 0013.
 ```
 
 ## core/streams/manager.py   (owner B)
-`send_stream.py` and `recv_stream.py` are owner B's private helpers: classes `SendStream` and `RecvStream` (their methods are designed by B in tasks B-W1-01 and B-W1-02). Other roles only use `StreamManager`.
+Send and receive stream state (`_SendState`, `_RecvState`) live inside `manager.py` (ADR 0013). Other roles only use `StreamManager`.
 ```python
 # FILE: src/quiclite/core/streams/manager.py
 """StreamManager: owns all streams of one connection (owner B)."""
@@ -315,6 +284,10 @@ class StreamManager:
     def on_frames_lost(self, frames: Sequence[Frame]) -> None:
         """Re-queue the lost STREAM ranges. Ignore other frame types."""
         raise NotImplementedError
+
+    def oldest_unacked(self, max_bytes: int) -> StreamFrame | None:
+        """Oldest unacked STREAM frame whose encoded size fits <= max_bytes (ADR 0003, 0010, 0013)."""
+        raise NotImplementedError
 ```
 ```python
 # FILE: src/quiclite/core/streams/__init__.py
@@ -340,7 +313,17 @@ class Recovery:
     cwnd: int
     ssthresh: float
     smoothed_rtt: float
-    probe_needed: bool  # set True by on_timeout() on a PTO; the CALLER (Connection) clears it
+    largest_sent_pn: int
+
+    @property
+    def probe_needed(self) -> bool:  # read-only; cleared via consume_probe() (ADR 0013)
+        raise NotImplementedError
+
+    def consume_probe(self) -> None:
+        raise NotImplementedError
+
+    def loss_reason(self, pn: int) -> str:
+        raise NotImplementedError
 
     def __init__(self, config: Config) -> None:
         raise NotImplementedError

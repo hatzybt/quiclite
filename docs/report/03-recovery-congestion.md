@@ -2,7 +2,7 @@
 
 > **Owner:** Role C (Loss Recovery & Congestion Control) — Task `C-W7-01`
 > **Assignment mapping:** Feeds **Chương 3 — Member C (Chi tiết cài đặt phân hệ phục hồi mất gói và kiểm soát tắc nghẽn)**.
-> **Primary sources:** `docs/spec/03-algorithms.md` §§6–7, `src/quiclite/core/recovery/`, ADRs `0002`, `0003`, `0004`, `0005`, `0008`, `0010`, `docs/report/congestion-evidence.md`.
+> **Primary sources:** `docs/spec/03-algorithms.md` §§6–7, `src/quiclite/core/recovery/loss.py`, ADRs `0002`, `0003`, `0004`, `0005`, `0008`, `0010`, `0013`, `docs/report/congestion-evidence.md`.
 
 ---
 
@@ -14,15 +14,15 @@ In TCP, retransmitting a lost segment reuses the same sequence numbers, creating
 
 QUIC-lite eliminates both problems by separating **packet numbers** from **stream offsets**:
 - Every outgoing packet receives a strictly increasing packet number (`pn = 0, 1, 2, ...`, never reused).
-- `SentPacketTable` (`src/quiclite/core/recovery/sent_packets.py`) records each ack-eliciting packet `(pn, time_sent, size, frames)`. ACK-only packets are never tracked.
+- `Recovery` (`src/quiclite/core/recovery/loss.py`, folding the sent-packet table, RTT estimator, and NewReno state per ADR 0013) records each ack-eliciting packet `(pn, time_sent, size, frames)` and keeps `bytes_in_flight` in lockstep with its `_sent` map. ACK-only packets are never tracked.
 - When `pn = 7` is declared lost, QUIC-lite does **not** resend packet `7`. Instead, it hands packet `7`'s `STREAM` frames back to `StreamManager.on_frames_lost()`, which re-queues only the unacknowledged byte ranges into new frames transmitted inside a fresh packet (e.g. `pn = 14`).
 - Therefore every ACK unambiguously identifies the exact transmission time `time_sent` of `ack.largest`, giving clean RTT samples even under heavy loss, and independent streams continue delivering without waiting for packet `7`.
 
 ---
 
-## 2. RTT Estimation (`src/quiclite/core/recovery/rtt.py`)
+## 2. RTT Estimation (in `src/quiclite/core/recovery/loss.py`)
 
-`RttEstimator` implements RFC 9002 §5.3. Before any sample arrives, `smoothed_rtt = K_INITIAL_RTT = 0.333 s` and `rttvar = K_INITIAL_RTT / 2 = 0.1665 s`.
+`Recovery` implements RFC 9002 §5.3 RTT estimation directly. Before any sample arrives, `smoothed_rtt = K_INITIAL_RTT = 0.333 s` and `rttvar = K_INITIAL_RTT / 2 = 0.1665 s`.
 
 When an ACK newly acknowledges `ack.largest`, the sender computes `latest_rtt = now - pkt.time_sent` and updates:
 
@@ -57,8 +57,8 @@ $$\text{pto\_interval} = \text{smoothed\_rtt} + \max(4 \times \text{rttvar},\; K
 $$\text{pto\_deadline} = \text{last\_ack\_eliciting\_time} + \text{pto\_interval} \times 2^{\min(\text{pto\_count},\; 6)}$$
 
 When PTO expires (`on_timeout(now)`):
-1. `Recovery` does **not** immediately declare in-flight packets lost (avoiding false cwnd cuts on transient jitter). Instead it increments `pto_count` (doubling the next backoff up to $2^6 = 64\times$) and sets `probe_needed = True`.
-2. `Connection` emits **two probe packets** (bypassing `cwnd` per RFC 9002 §6.2.4 and ADR 0004): unacked `CRYPTO` before handshake completion, else new stream data, else the budget-trimmed oldest unacked stream range (ADRs 0003, 0006, 0010), else `PING`.
+1. `Recovery` does **not** immediately declare in-flight packets lost (avoiding false cwnd cuts on transient jitter). Instead it increments `pto_count` (doubling the next backoff up to $2^6 = 64\times$) and arms probes so its read-only `probe_needed` property returns `True`.
+2. `Connection` emits **two probe packets** (bypassing `cwnd` per RFC 9002 §6.2.4 and ADR 0004) and calls `Recovery.consume_probe()` for each (ADR 0013): unacked `CRYPTO` before handshake completion, else new stream data, else the budget-trimmed oldest unacked stream range (ADRs 0003, 0006, 0010), else `PING`.
 3. Receiving any ACK for an ack-eliciting packet resets `pto_count = 0`. Under a permanent blackhole, ADR 0012 (`AUD-06`) ensures repeated PTO probes do not extend `idle_deadline`, so both endpoints close cleanly with `ERR_IDLE_TIMEOUT` (test R7).
 
 ```text
@@ -75,7 +75,7 @@ When PTO expires (`on_timeout(now)`):
 
 ---
 
-## 4. NewReno Congestion Control (`src/quiclite/core/recovery/newreno.py`)
+## 4. NewReno Congestion Control (in `src/quiclite/core/recovery/loss.py`)
 
 QUIC-lite implements RFC 9002 §7 NewReno with fixed constants `MAX_DATAGRAM = 1200 B`, `initial_cwnd = 10 * 1200 = 12,000 B`, `min_cwnd = 2 * 1200 = 2,400 B`, and `ssthresh = inf`:
 

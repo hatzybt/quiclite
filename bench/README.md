@@ -5,6 +5,8 @@ files, and every plot is drawn from those files, never from a number typed into 
 
 ```
 bench/scenarios/h*.json   what to measure (transports, loss, RTT, streams, runs)
+bench/env.py              RunConfig, Linux netem/namespace setup, subprocess & JSON helpers
+bench/transports.py       TransportAdapter seam (QuicLiteAdapter, TcpBaselineAdapter)
 bench/run.py              runs the cells, writes the logs and meta.json
 bench/plot.py             draws h1_timeline.png, h2_p99.png, h4_ttfb.png, c3_cwnd.png
 bench/results/            where the logs of a real run are kept (committed)

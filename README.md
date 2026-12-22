@@ -20,7 +20,7 @@ RTT and rate limits.
 | Core protocol | `src/quiclite/core/` | Sans-I/O `Connection` state machine: 1-RTT handshake (X25519 + HKDF-SHA256, AES-128-GCM, optional Ed25519 pinning, ADR 0007), streams, RFC 9002-style loss recovery (packet/time thresholds, PTO with backoff, frames retransmitted not packets), NewReno congestion control. Never imports `socket`/`asyncio`/`time`/`random` — time and randomness are injected. |
 | Async UDP I/O | `src/quiclite/io/` | The `asyncio` API (`serve`/`connect`) that drives a `Connection` over real UDP sockets. |
 | Simulator | `tools/sim/` | Deterministic virtual-clock links (delay, rate, loss, reorder, duplication) so protocol behaviour can be rehearsed without a network. |
-| Web GUI demo | `tools/gui/` | Five-tab presentation UI: HoL-blocking demo, congestion telemetry, MITM-vs-pinning demo, interactive playground, benchmark explorer. Stdlib only, no extra deps. |
+| Web GUI demo | `tools/gui/` | Five-tab presentation UI (`tools/gui/engines/` + stdlib HTTP/SSE server): HoL-blocking demo, congestion telemetry, MITM-vs-pinning demo, interactive playground, benchmark explorer. Stdlib only, no extra deps. |
 | Terminal demo | `tools/apps/demo.py` | Rich TUI: 8 streams on one TCP connection next to 8 streams on one QUIC-lite connection; press `d` to drop one packet and watch only stream 0 pause. |
 | Benchmarks | `bench/` | Scenarios h1–h5 (`bench/scenarios/*.json`): the same cells run through the simulator or through real Linux **netem** namespaces; plots are always drawn from the logged data. |
 | Soak runner | `tools/soak.py` | Seeded randomized transfers checking byte-exact delivery, the C4 congestion invariants and a deadlock watchdog. |
@@ -67,12 +67,11 @@ exists as `make <target>` — both entry points call the same code.
   `--port 9000`, `--no-open`, `--no-autostart`. `tools/apps/demo.py` with no
   flags also launches this GUI; add `--sim` for rehearsal mode.
 - **Terminal demo** — `python tools/apps/demo.py --sim --tui --duration 60`
-  (defaults: 8 streams, 100 ms RTT, 20 Mbit/s simulated link). Keys: `d`
-  injects one drop on both transports, `q` quits. `--sim` uses the virtual
-  clock (no root, no netem); without it QUIC-lite still uses the simulator
-  link in this UI — the honest numbers come from `bench`.
-- **Echo proof-of-concept** — `src/quiclite/io/echo_poc.py` is the minimal
-  asyncio UDP echo used while bringing up the I/O layer.
+  (defaults: 8 streams, 100 ms RTT, 20 Mbit/s simulated link). Shares
+  `HolDemoEngine` with the Web GUI. Keys: `d` injects one drop on both
+  transports, `q` quits. `--sim` uses the virtual clock (no root, no netem);
+  without it QUIC-lite still uses the simulator link in this UI — the honest
+  numbers come from `bench`.
 
 ### Benchmarks
 

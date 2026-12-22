@@ -316,9 +316,9 @@ async def _child_client_quiclite(plan: dict[str, Any], port: int) -> None:
     )
     sink = QlogFile(out / f"{plan['cell_id']}-run{plan['run']:02d}.qlog")
     t0 = t_connect_start if include_handshake else time.perf_counter()
-    client.driver.conn.qlog = hook.sink(sink) if hook is not None else sink  # type: ignore[attr-defined]
+    client.conn.qlog = hook.sink(sink) if hook is not None else sink
     if hook is not None:
-        client.driver.transport = _DropTransport(client.driver.transport, hook, t0)
+        client.transport = _DropTransport(client.transport, hook, t0)
     writes: list[list[float]] = []
     try:
         async for tick in iter_tick_schedule(total, interval):
@@ -433,7 +433,7 @@ async def _child_server_quiclite(plan: dict[str, Any]) -> None:
     arrived: list[list[float]] = []
     sink = QlogFile(out / f"{plan['cell_id']}-run{plan['run']:02d}-server.qlog")
     connection = await server.accept()
-    connection.driver.conn.qlog = sink  # type: ignore[attr-defined]
+    connection.conn.qlog = sink
     delivered: dict[int, int] = {}
     try:
         done = 0

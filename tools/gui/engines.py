@@ -1401,8 +1401,8 @@ class PlaygroundEngine:
         self._udp_client = await connect(proxy_addr)
         self._udp_server_conn = await accept_task
         # Attach qlog sinks directly onto the underlying real Connection objects
-        self._udp_client.driver.conn.qlog = lambda e: self._record_qlog("client", e)  # type: ignore[attr-defined]
-        self._udp_server_conn.driver.conn.qlog = lambda e: self._record_qlog("server", e)  # type: ignore[attr-defined]
+        self._udp_client.conn.qlog = lambda e: self._record_qlog("client", e)
+        self._udp_server_conn.conn.qlog = lambda e: self._record_qlog("server", e)
         self.handshake_done = True
         self._record_qlog(
             "client",
@@ -1565,7 +1565,7 @@ class PlaygroundEngine:
     def snapshot(self) -> dict[str, Any]:
         conn: Connection | None = None
         if self.config.mode == "udp" and self._udp_client is not None:
-            conn = self._udp_client.driver.conn  # type: ignore[attr-defined]
+            conn = self._udp_client.conn
         elif self._client is not None:
             conn = self._client
         recovery = conn.recovery if conn is not None else None

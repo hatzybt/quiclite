@@ -49,8 +49,8 @@ async def _connected_pair() -> tuple[QuicServer, QuicConnection, QuicConnection]
 
 async def _close_sends_close_before_transport() -> None:
     server, client, accepted = await _connected_pair()
-    spy = _TransportSpy(client.driver.transport)
-    client.driver.transport = spy  # type: ignore[assignment]
+    spy = _TransportSpy(client.transport)
+    client.transport = spy
     try:
         await asyncio.wait_for(client.close(), timeout=5)
         await asyncio.sleep(0.01)  # let the call_soon(transport.close) run
@@ -61,7 +61,7 @@ async def _close_sends_close_before_transport() -> None:
 
         header, body = decode_packet(spy.sent[-1])
         assert header.flags == FLAG_ONE_RTT
-        keys = accepted.driver.conn.handshake.keys
+        keys = accepted.conn.handshake.keys
         assert keys is not None
         plaintext = keys.open(spy.sent[-1][:HEADER_LEN], header.pn, body)
         assert any(isinstance(frame, CloseFrame) for frame in decode_frames(plaintext))
@@ -77,19 +77,18 @@ def test_app_close_flushes_close_before_transport_close() -> None:
 
 async def _server_drops_driver_after_closed() -> None:
     server, client, accepted = await _connected_pair()
-    cid = client.driver.conn.cid
-    driver = server.endpoint.drivers[cid]
-    assert driver is accepted.driver
+    cid = client.conn.cid
+    assert server.connections[cid] is accepted
     try:
         await asyncio.wait_for(client.close(), timeout=5)
 
         for _ in range(100):
-            if cid not in server.endpoint.drivers:
+            if cid not in server.connections:
                 break
             await asyncio.sleep(0.01)
 
-        assert cid not in server.endpoint.drivers
-        assert driver._timer is None
+        assert cid not in server.connections
+        assert accepted._timer is None
         assert await _wait_closed(accepted) == Closed(0, "")
     finally:
         await asyncio.wait_for(server.close(), timeout=5)

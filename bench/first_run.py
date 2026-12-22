@@ -127,7 +127,7 @@ async def _quic_server() -> None:
 async def _quic_client() -> None:
     client = await connect((SERVER_IP, QUIC_PORT))
     sink = QlogFile(QLOG_PATH)
-    client.driver.conn.qlog = sink
+    client.conn.qlog = sink
     try:
         stream_id = client.open_stream()
         payload = b"x" * BYTES

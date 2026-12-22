@@ -22,8 +22,8 @@ def test_io01_forged_packet_cannot_hijack_server_peer_addr() -> None:
         server = await serve((HOST, 0))
         client = await connect(server.addr)
         accepted = await server.accept()
-        orig_peer = accepted.driver.peer_addr
-        cid = client.driver.conn.cid  # type: ignore[attr-defined]
+        orig_peer = accepted.peer_addr
+        cid = client.conn.cid
 
         loop = asyncio.get_running_loop()
         attacker_transport, _ = await loop.create_datagram_endpoint(
@@ -33,7 +33,7 @@ def test_io01_forged_packet_cannot_hijack_server_peer_addr() -> None:
             forged = encode_packet(Header(FLAG_ONE_RTT, cid, 999), b"\x00" * 32)
             attacker_transport.sendto(forged)
             await asyncio.sleep(0.05)
-            assert accepted.driver.peer_addr == orig_peer
+            assert accepted.peer_addr == orig_peer
         finally:
             attacker_transport.close()
             await client.close()
@@ -66,8 +66,8 @@ def test_io02_unknown_cid_handshake_flood_creates_zero_drivers_or_zombies() -> N
                     )
                 )
             await asyncio.sleep(0.05)
-            assert server.endpoint.drivers == {}
-            assert server.endpoint.new_connections.qsize() == 0
+            assert server.connections == {}
+            assert server._new_connections.qsize() == 0
         finally:
             sender.close()
             await server.close()
@@ -90,15 +90,15 @@ def test_io03_api_does_not_retain_payloads_and_cleans_server_connections() -> No
                 ev = await asyncio.wait_for(accepted.recv_event(), timeout=5.0)
                 if isinstance(ev, StreamData):
                     got += len(ev.data)
-            assert accepted.driver.events == []
-            assert client.driver.events == []
+            assert not hasattr(accepted, "events")
+            assert not hasattr(client, "events")
 
             await client.close()
             for _ in range(100):
-                if not server._connections:
+                if not server.connections:
                     break
                 await asyncio.sleep(0.01)
-            assert len(server._connections) == 0
+            assert len(server.connections) == 0
         finally:
             await server.close()
 

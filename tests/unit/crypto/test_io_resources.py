@@ -17,8 +17,7 @@ from collections.abc import Callable, Coroutine
 from typing import Any
 
 from quiclite.core.interfaces import Event
-from quiclite.io.api import connect, serve
-from quiclite.io.endpoint import ConnectionDriver
+from quiclite.io.api import QuicConnection, connect, serve
 
 HOST = "127.0.0.1"
 PEER = ("127.0.0.1", 4433)
@@ -148,9 +147,9 @@ def test_twenty_connect_close_cycles_leave_nothing_behind() -> None:
 def test_past_deadline_is_clamped_to_now() -> None:
     loop = _FakeLoop(now=100.0)
     conn = _FakeConn(timeout=50.0)  # the deadline is 50 seconds gone
-    driver = ConnectionDriver(conn, _FakeTransport(), loop, PEER)  # type: ignore[arg-type]
+    qc = QuicConnection(conn, _FakeTransport(), loop, PEER)  # type: ignore[arg-type]
 
-    driver.flush()
+    qc.flush()
 
     assert len(loop.handles) == 1
     assert loop.handles[0].when == 100.0  # clamped to now, not 50.0
@@ -159,9 +158,9 @@ def test_past_deadline_is_clamped_to_now() -> None:
 def test_future_deadline_is_not_moved() -> None:
     loop = _FakeLoop(now=100.0)
     conn = _FakeConn(timeout=110.0)
-    driver = ConnectionDriver(conn, _FakeTransport(), loop, PEER)  # type: ignore[arg-type]
+    qc = QuicConnection(conn, _FakeTransport(), loop, PEER)  # type: ignore[arg-type]
 
-    driver.flush()
+    qc.flush()
 
     assert loop.handles[0].when == 110.0
 
@@ -170,17 +169,17 @@ def test_past_deadline_fires_on_the_real_loop_at_once() -> None:
     async def scenario() -> None:
         loop = asyncio.get_running_loop()
         conn = _FakeConn(timeout=loop.time() - 5.0)  # already overdue
-        driver = ConnectionDriver(conn, _FakeTransport(), loop, PEER)  # type: ignore[arg-type]
+        qc = QuicConnection(conn, _FakeTransport(), loop, PEER)  # type: ignore[arg-type]
         armed_after = loop.time()
 
-        driver.flush()
-        timer = driver._timer
+        qc.flush()
+        timer = qc._timer
         assert timer is not None
         assert timer.when() is not None
         assert timer.when() >= armed_after  # type: ignore[operator]
 
         await asyncio.sleep(0.01)
         assert conn.timeout_nows, "an overdue timer must fire without extra waiting"
-        driver.cancel()
+        qc.cancel()
 
     _run(scenario)

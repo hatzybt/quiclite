@@ -1,22 +1,12 @@
-"""Tests for the real clock and the ConnectionDriver (owner D, task D-W3-01)."""
+"""Tests for QuicConnection timer and datagram scheduling (owner D, task D-W3-01)."""
 from __future__ import annotations
 
-import time
 from collections.abc import Callable
 
-from quiclite.io.clock import monotonic_now
-from quiclite.io.endpoint import ConnectionDriver
+from quiclite.core.interfaces import Event
+from quiclite.io.api import QuicConnection
 
 PEER = ("127.0.0.1", 4433)
-
-
-def test_monotonic_now_tracks_time_monotonic() -> None:
-    before = time.monotonic()
-    value = monotonic_now()
-    after = time.monotonic()
-
-    assert isinstance(value, float)
-    assert before <= value <= after
 
 
 class FakeTransport:
@@ -53,6 +43,9 @@ class FakeConnection:
     def handle_timeout(self, now: float) -> None:
         self.timeouts.append(now)
 
+    def next_event(self) -> Event | None:
+        return None
+
 
 class FakeTimerHandle:
     def __init__(self, when: float, callback: Callable[[], None], loop: FakeLoop) -> None:
@@ -85,9 +78,9 @@ def test_flush_sends_canned_datagrams_to_the_peer() -> None:
     loop = FakeLoop()
     conn = FakeConnection([b"one", b"two"])
     transport = FakeTransport()
-    driver = ConnectionDriver(conn, transport, loop, PEER)  # type: ignore[arg-type]
+    qc = QuicConnection(conn, transport, loop, PEER)  # type: ignore[arg-type]
 
-    driver.flush()
+    qc.flush()
 
     assert transport.sent == [(b"one", PEER), (b"two", PEER)]
     assert conn.send_nows == [100.0]
@@ -97,15 +90,15 @@ def test_flush_sends_canned_datagrams_to_the_peer() -> None:
 def test_flush_arms_one_timer_and_cancels_the_old_one() -> None:
     loop = FakeLoop(now=100.0)
     conn = FakeConnection(timeout=110.0)
-    driver = ConnectionDriver(conn, FakeTransport(), loop, PEER)  # type: ignore[arg-type]
+    qc = QuicConnection(conn, FakeTransport(), loop, PEER)  # type: ignore[arg-type]
 
-    driver.flush()
+    qc.flush()
     assert len(loop.handles) == 1
     first = loop.handles[0]
     assert first.when == 110.0
 
     conn.timeout = 115.0
-    driver.flush()
+    qc.flush()
     assert len(loop.handles) == 2
     assert first.cancelled is True
     assert loop.cancelled == [first]
@@ -115,12 +108,12 @@ def test_flush_arms_one_timer_and_cancels_the_old_one() -> None:
 def test_flush_cancels_the_timer_when_no_timeout_is_left() -> None:
     loop = FakeLoop(now=100.0)
     conn = FakeConnection(timeout=110.0)
-    driver = ConnectionDriver(conn, FakeTransport(), loop, PEER)  # type: ignore[arg-type]
-    driver.flush()
+    qc = QuicConnection(conn, FakeTransport(), loop, PEER)  # type: ignore[arg-type]
+    qc.flush()
     first = loop.handles[0]
 
     conn.timeout = None
-    driver.flush()
+    qc.flush()
 
     assert first.cancelled is True
     assert len(loop.handles) == 1
@@ -130,9 +123,9 @@ def test_on_datagram_uses_loop_time_then_flushes_the_reply() -> None:
     loop = FakeLoop(now=42.0)
     conn = FakeConnection([b"reply"], timeout=50.0)
     transport = FakeTransport()
-    driver = ConnectionDriver(conn, transport, loop)  # type: ignore[arg-type]
+    qc = QuicConnection(conn, transport, loop)  # type: ignore[arg-type]
 
-    driver.on_datagram(b"hello", PEER)
+    qc.on_datagram(b"hello", PEER)
 
     assert conn.received == [(b"hello", 42.0)]
     assert transport.sent == [(b"reply", PEER)]
@@ -143,8 +136,8 @@ def test_timer_callback_handles_timeout_then_flushes() -> None:
     loop = FakeLoop(now=100.0)
     conn = FakeConnection(timeout=110.0)
     transport = FakeTransport()
-    driver = ConnectionDriver(conn, transport, loop, PEER)  # type: ignore[arg-type]
-    driver.flush()
+    qc = QuicConnection(conn, transport, loop, PEER)  # type: ignore[arg-type]
+    qc.flush()
 
     conn.datagrams = [b"probe"]
     conn.timeout = 120.0
@@ -153,6 +146,5 @@ def test_timer_callback_handles_timeout_then_flushes() -> None:
 
     assert conn.timeouts == [110.0]
     assert transport.sent == [(b"probe", PEER)]
-    # The timer fired and a fresh one was armed for the next deadline.
     assert len(loop.handles) == 2
     assert loop.handles[1].when == 120.0

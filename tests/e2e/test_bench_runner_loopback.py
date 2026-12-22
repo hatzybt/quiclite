@@ -85,3 +85,31 @@ def test_real_mode_loopback_quiclite_drop_hook_and_tcp_parallel(tmp_path: Path) 
         bench_run.CLIENT_IP = "10.99.0.1"
         bench_run.SERVER_IP = "10.99.0.2"
         bench_run.TRANSFER_TIMEOUT = 300.0
+
+
+def test_sim_run_schedules_all_streams_per_tick_and_records_delivery_times() -> None:
+    """AUD-01: _sim_run sends one message per stream on every tick (not 8x slower)."""
+    from bench.plot import delivery_points
+
+    scenario = {
+        **bench_run.load_scenario("h2"),
+        "messages_per_stream": 10,
+        "message_bytes": 1024,
+        "interval_ms": 10,
+    }
+    cell = {"transport": "quiclite", "loss_percent": 0, "rtt_ms": 20, "streams": 8}
+    latencies, info = bench_run._sim_run(scenario, cell, seed=2001)
+    assert info["finished"] is True
+    assert len(latencies) == 80
+    # 10 ticks at 10 ms = 0.09 s send span (old bug took ~0.80 s for 8 streams).
+    assert max(row["sent_at_s"] for row in latencies) == 0.09
+    assert all("delivered_at_s" in row for row in latencies)
+    points = delivery_points({"messages": latencies}, 0.01)
+    assert points[0][0] == latencies[0]["delivered_at_s"]
+
+
+def test_iptables_drop_rule_excludes_syn_and_avoids_continuous_2pct_loss() -> None:
+    """AUD-03: H1 iptables rule must never drop TCP SYN or every 50th packet."""
+    rule = bench_run._iptables_drop_rule(4433)
+    assert "!" in rule and "--syn" in rule
+    assert rule[rule.index("--every") + 1] == "100000"

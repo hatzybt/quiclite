@@ -27,6 +27,7 @@ async def _run_one(
     host: str | None = None,
     messages_per_stream: int | None = None,
     tcp_congestion: str | None = None,
+    include_handshake: bool = False,
 ) -> list[tuple[int, float, float]]:
     return await _run_client_on_connection(
         port,
@@ -37,6 +38,7 @@ async def _run_one(
         host=host,
         messages_per_stream=messages_per_stream,
         tcp_congestion=tcp_congestion,
+        include_handshake=include_handshake,
     )
 
 
@@ -50,6 +52,7 @@ async def run_client(
     host: str | None = None,
     messages_per_stream: int | None = None,
     tcp_congestion: str | None = None,
+    include_handshake: bool = False,
 ) -> list[tuple[int, float, float]]:
     """Use one TLS connection per stream and return (stream, write, deliver)."""
     results = await asyncio.gather(
@@ -63,6 +66,7 @@ async def run_client(
                 host=host,
                 messages_per_stream=messages_per_stream,
                 tcp_congestion=tcp_congestion,
+                include_handshake=include_handshake,
             )
             for stream_id in range(streams)
         ]

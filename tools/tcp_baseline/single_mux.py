@@ -12,6 +12,7 @@ import socket
 import ssl
 import struct
 import time
+from collections.abc import AsyncIterator
 
 from tools.tcp_baseline.certs import make_cert
 
@@ -99,6 +100,17 @@ async def _read_arrivals(reader: asyncio.StreamReader, arrivals: list[float]) ->
         arrivals.append(ARRIVAL.unpack(data)[0])
 
 
+async def iter_tick_schedule(steps: int, interval: float) -> AsyncIterator[int]:
+    """Yield tick indices 0..steps-1 paced to ``start + tick * interval``."""
+    start = time.perf_counter()
+    for tick in range(steps):
+        if interval > 0:
+            delay = start + tick * interval - time.perf_counter()
+            if delay > 0:
+                await asyncio.sleep(delay)
+        yield tick
+
+
 async def _send_schedule(
     writer: asyncio.StreamWriter,
     sent: list[tuple[int, float]],
@@ -108,6 +120,7 @@ async def _send_schedule(
     duration: float,
     *,
     messages_per_stream: int | None = None,
+    first_tick_start: float | None = None,
 ) -> None:
     """Send one message per stream on every interval tick for ``duration``."""
     if messages_per_stream is not None:
@@ -117,15 +130,13 @@ async def _send_schedule(
     else:
         steps = 1
     payload = b"x" * message_size
-    start = time.perf_counter()
-    for tick in range(steps):
-        if interval > 0:
-            target = start + tick * interval
-            delay = target - time.perf_counter()
-            if delay > 0:
-                await asyncio.sleep(delay)
+    async for tick in iter_tick_schedule(steps, interval):
         for stream_id in stream_ids:
-            t_write = time.perf_counter()
+            t_write = (
+                first_tick_start
+                if (first_tick_start is not None and tick == 0)
+                else time.perf_counter()
+            )
             writer.write(MESSAGE_HEADER.pack(stream_id, message_size) + payload)
             sent.append((stream_id, t_write))
         await writer.drain()
@@ -141,8 +152,10 @@ async def _run_client_on_connection(
     host: str | None = None,
     messages_per_stream: int | None = None,
     tcp_congestion: str | None = None,
+    include_handshake: bool = False,
 ) -> list[tuple[int, float, float]]:
     connect_host = HOST if host is None else host
+    t_connect_start = time.perf_counter() if include_handshake else None
     reader, writer = await asyncio.open_connection(
         connect_host, port, ssl=client_ssl_context()
     )
@@ -159,8 +172,16 @@ async def _run_client_on_connection(
             interval,
             duration,
             messages_per_stream=messages_per_stream,
+            first_tick_start=t_connect_start,
         )
         while len(arrivals) < len(sent):
+            if reader_task.done():
+                exc = reader_task.exception() if not reader_task.cancelled() else None
+                if exc is not None:
+                    raise exc
+                raise ConnectionError(
+                    f"server closed early after {len(arrivals)}/{len(sent)} messages"
+                )
             await asyncio.sleep(0.001)
         return [
             (stream_id, t_write, arrivals[index])
@@ -185,6 +206,7 @@ async def run_client(
     host: str | None = None,
     messages_per_stream: int | None = None,
     tcp_congestion: str | None = None,
+    include_handshake: bool = False,
 ) -> list[tuple[int, float, float]]:
     """Write messages over ONE TLS connection and return (stream, write, deliver)."""
     return await _run_client_on_connection(
@@ -196,4 +218,5 @@ async def run_client(
         host=host,
         messages_per_stream=messages_per_stream,
         tcp_congestion=tcp_congestion,
+        include_handshake=include_handshake,
     )

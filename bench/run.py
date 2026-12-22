@@ -170,18 +170,18 @@ def _sim_run(
     delivered = {sid: 0 for sid in ids}
     expected = total * len(ids)
 
-    def write_one(index: int) -> None:
-        sid = ids[index % len(ids)]
+    def write_tick(tick: int) -> None:
         now = scheduler.now
-        sent_per_stream[sid] += 1
-        fin = sent_per_stream[sid] == total
-        start = write_offsets[sid]
-        client.conn.send(sid, message, fin)
-        pending[sid].append((start, start + len(message), now, sent_per_stream[sid] - 1))
-        write_offsets[sid] += len(message)
+        fin = tick == total - 1
+        for sid in ids:
+            sent_per_stream[sid] += 1
+            start = write_offsets[sid]
+            client.conn.send(sid, message, fin)
+            pending[sid].append((start, start + len(message), now, sent_per_stream[sid] - 1))
+            write_offsets[sid] += len(message)
 
-    for index in range(expected):
-        scheduler.at(index * interval_s, lambda index=index: write_one(index))
+    for tick in range(total):
+        scheduler.at(tick * interval_s, lambda tick=tick: write_tick(tick))
 
     processed = 0
 
@@ -198,8 +198,13 @@ def _sim_run(
             while queue and delivered[sid] >= queue[0][1]:
                 start, _, wrote_at, index = queue.pop(0)
                 latencies.append(
-                    {"stream": sid, "index": index,
-                     "latency_ms": (scheduler.now - wrote_at) * 1000}
+                    {
+                        "stream": sid,
+                        "index": index,
+                        "sent_at_s": round(wrote_at, 6),
+                        "delivered_at_s": round(scheduler.now, 6),
+                        "latency_ms": (scheduler.now - wrote_at) * 1000,
+                    }
                 )
 
     def done(_sim: Simulation) -> bool:
@@ -309,8 +314,10 @@ async def _child_client_quiclite(plan: dict[str, Any], port: int) -> None:
     import asyncio
     import time
 
+    from quiclite.core.interfaces import Closed
     from quiclite.io.api import connect
     from tools.qlog_sink import QlogFile
+    from tools.tcp_baseline.single_mux import iter_tick_schedule
 
     scenario, cell = plan["scenario"], plan["cell"]
     out = Path(plan["out"])
@@ -318,7 +325,9 @@ async def _child_client_quiclite(plan: dict[str, Any], port: int) -> None:
     message = b"x" * scenario["message_bytes"]
     interval = scenario["interval_ms"] / 1000
     total = scenario["messages_per_stream"]
+    include_handshake = scenario.get("id") == "H4" or bool(scenario.get("include_handshake"))
 
+    t_connect_start = time.perf_counter()
     client = await connect((SERVER_IP, port))
     hook = (
         DropHook(scenario["drop_at_s"], scenario["drop_stream"])
@@ -326,27 +335,32 @@ async def _child_client_quiclite(plan: dict[str, Any], port: int) -> None:
         else None
     )
     sink = QlogFile(out / f"{plan['cell_id']}-run{plan['run']:02d}.qlog")
-    t0 = time.perf_counter()
+    t0 = t_connect_start if include_handshake else time.perf_counter()
     client.driver.conn.qlog = hook.sink(sink) if hook is not None else sink  # type: ignore[attr-defined]
     if hook is not None:
         client.driver.transport = _DropTransport(client.driver.transport, hook, t0)
     writes: list[list[float]] = []
     try:
-        sent = {sid: 0 for sid in ids}
-        for index in range(total * len(ids)):
-            sid = ids[index % len(ids)]
-            sent[sid] += 1
-            writes.append([sid, sent[sid] - 1, time.perf_counter()])
-            client.send(sid, message, fin=sent[sid] == total)
-            if interval > 0:
-                await asyncio.sleep(interval)
+        async for tick in iter_tick_schedule(total, interval):
+            fin = tick == total - 1
+            for sid in ids:
+                t_write = (
+                    t_connect_start if (include_handshake and tick == 0) else time.perf_counter()
+                )
+                writes.append([sid, tick, t_write])
+                client.send(sid, message, fin=fin)
+        done_buf = bytearray()
         while True:
             event = await asyncio.wait_for(client.recv_event(), TRANSFER_TIMEOUT)
-            if isinstance(event, StreamData) and event.data == b"done":
-                break
+            if isinstance(event, Closed):
+                raise RuntimeError(f"connection closed early: {event.reason}")
+            if isinstance(event, StreamData):
+                done_buf.extend(event.data)
+                if b"done" in done_buf:
+                    break
         _write_json(
             out / f"{plan['cell_id']}-run{plan['run']:02d}-client.json",
-            {"writes": writes, "drop": hook.summary() if hook is not None else None},
+            {"t0": t0, "writes": writes, "drop": hook.summary() if hook is not None else None},
         )
     finally:
         await client.close()
@@ -362,6 +376,7 @@ async def _child_client_tcp(plan: dict[str, Any], port: int) -> None:
     interval = scenario["interval_ms"] / 1000
     total = scenario["messages_per_stream"]
     duration = max(interval, total * interval)
+    include_handshake = scenario.get("id") == "H4" or bool(scenario.get("include_handshake"))
     runner = parallel if cell["transport"] == "tcp_parallel" else single_mux
     records = await runner.run_client(
         port,
@@ -372,7 +387,9 @@ async def _child_client_tcp(plan: dict[str, Any], port: int) -> None:
         host=SERVER_IP,
         messages_per_stream=total,
         tcp_congestion=cell.get("tcp_congestion"),
+        include_handshake=include_handshake,
     )
+    t0 = min((t_write for _, t_write, _ in records), default=0.0)
     counts: dict[int, int] = {}
     latencies: list[dict[str, Any]] = []
     for stream_id, t_write, t_deliver in records:
@@ -382,6 +399,8 @@ async def _child_client_tcp(plan: dict[str, Any], port: int) -> None:
             {
                 "stream": stream_id,
                 "index": idx,
+                "sent_at_s": round(max(0.0, t_write - t0), 6),
+                "delivered_at_s": round(max(0.0, t_deliver - t0), 6),
                 "latency_ms": max(0.0, (t_deliver - t_write) * 1000),
             }
         )
@@ -415,6 +434,7 @@ async def _child_server_quiclite(plan: dict[str, Any]) -> None:
     import asyncio
     import time
 
+    from quiclite.core.interfaces import Closed
     from quiclite.io.api import serve
     from tools.qlog_sink import QlogFile
 
@@ -439,6 +459,10 @@ async def _child_server_quiclite(plan: dict[str, Any]) -> None:
         done = 0
         while done < expected:
             event = await asyncio.wait_for(connection.recv_event(), TRANSFER_TIMEOUT)
+            if isinstance(event, Closed):
+                raise RuntimeError(
+                    f"connection closed early ({done}/{expected}): {event.reason}"
+                )
             if isinstance(event, StreamData):
                 sid = event.stream_id
                 before = delivered.get(sid, 0)
@@ -521,12 +545,70 @@ def _child_command(role: str, namespace: str, core: str, cell_file: Path) -> lis
 
 
 def _iptables_drop_rule(port: int) -> list[str]:
-    """iptables rule for H1 tcp_single single-drop injection inside netns ``qa``."""
+    """iptables rule matching one established TCP segment (never SYN) inside netns ``qa``."""
     return [
         "-p", "tcp", "--dport", str(port),
-        "-m", "statistic", "--mode", "nth", "--every", "50", "--packet", "0",
+        "!", "--syn",
+        "-m", "statistic", "--mode", "nth", "--every", "100000", "--packet", "0",
         "-j", "DROP",
     ]
+
+
+def _iptables_rule_hit_count(port: int) -> int:
+    """Return the packet counter for the active DROP rule on ``port`` inside netns ``qa``."""
+    res = _run(
+        ["ip", "netns", "exec", "qa", "iptables", "-L", "OUTPUT", "-v", "-n", "-x"],
+        check=False,
+    )
+    marker = f"dpt:{port}"
+    for line in res.stdout.splitlines():
+        parts = line.split()
+        if len(parts) >= 3 and parts[2] == "DROP" and marker in line:
+            try:
+                return int(parts[0])
+            except ValueError:
+                return 0
+    return 0
+
+
+def _timed_iptables_drop(
+    port: int,
+    drop_at_s: float,
+    drop_stream: int,
+    t_client_start: float,
+    stop_event: Any,
+    result_out: dict[str, Any],
+) -> None:
+    """Wait ``drop_at_s``, drop one established TCP packet, delete the rule immediately."""
+    import time
+
+    ipt_rule = _iptables_drop_rule(port)
+    result_out.update(
+        {
+            "method": "iptables",
+            "applied": False,
+            "rule": " ".join(ipt_rule),
+            "dropped_at_s": None,
+            "drop_stream": drop_stream,
+        }
+    )
+    if stop_event.wait(max(0.0, drop_at_s)):
+        return
+    res = _run(
+        ["ip", "netns", "exec", "qa", "iptables", "-I", "OUTPUT", "1", *ipt_rule],
+        check=False,
+    )
+    if res.returncode != 0:
+        return
+    result_out["applied"] = True
+    try:
+        while not stop_event.is_set():
+            if _iptables_rule_hit_count(port) >= 1:
+                result_out["dropped_at_s"] = round(time.perf_counter() - t_client_start, 4)
+                break
+            stop_event.wait(0.02)
+    finally:
+        _run(["ip", "netns", "exec", "qa", "iptables", "-D", "OUTPUT", *ipt_rule], check=False)
 
 
 def _real_run(
@@ -534,6 +616,7 @@ def _real_run(
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Run one cell once between the namespaces and return (latencies, run info)."""
     import math
+    import threading
     import time
 
     cell_file = out / "cells" / f"{cell_name}.json"
@@ -548,42 +631,82 @@ def _real_run(
     use_iptables = (
         not LOOPBACK and cell["transport"] == "tcp_single" and "drop_at_s" in scenario
     )
-    ipt_rule = _iptables_drop_rule(PORT)
-    ipt_applied = False
+    ipt_stop = threading.Event()
+    ipt_result: dict[str, Any] = {}
+    ipt_thread: threading.Thread | None = None
     server_cmd = _child_command("server", "qb", SERVER_CORE, cell_file)
     client_cmd = _child_command("client", "qa", CLIENT_CORE, cell_file)
     server = subprocess.Popen(
         server_cmd, cwd=REPO_ROOT, text=True, stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
     )
+    client: subprocess.Popen[str] | None = None
+    client_failed = False
     try:
         _wait_for(out / f"{cell_name}-run{run:02d}-server-ready.json", 60.0)
-        if use_iptables:
-            res = _run(["ip", "netns", "exec", "qa", "iptables", "-A", "OUTPUT", *ipt_rule],
-                       check=False)
-            ipt_applied = res.returncode == 0
+        t_client_start = time.perf_counter()
         client = subprocess.Popen(
             client_cmd, cwd=REPO_ROOT, text=True, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
         )
+        if use_iptables:
+            ipt_thread = threading.Thread(
+                target=_timed_iptables_drop,
+                args=(
+                    PORT,
+                    float(scenario["drop_at_s"]),
+                    int(scenario.get("drop_stream", 0)),
+                    t_client_start,
+                    ipt_stop,
+                    ipt_result,
+                ),
+                daemon=True,
+            )
+            ipt_thread.start()
         client_out = client.communicate(timeout=TRANSFER_TIMEOUT + 60)[0]
         if client.returncode != 0:
+            client_failed = True
             raise RuntimeError(f"client failed:\n{client_out}")
+    except BaseException:
+        client_failed = True
+        if client is not None and client.poll() is None:
+            client.terminate()
+            try:
+                client.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                client.kill()
+                client.communicate(timeout=5)
+        raise
     finally:
-        if ipt_applied:
-            _run(["ip", "netns", "exec", "qa", "iptables", "-D", "OUTPUT", *ipt_rule], check=False)
-        server_out = server.communicate(timeout=TRANSFER_TIMEOUT + 60)[0]
-        if server.returncode != 0:
-            raise RuntimeError(f"server failed:\n{server_out}")
+        ipt_stop.set()
+        if ipt_thread is not None:
+            ipt_thread.join(timeout=5.0)
+        if client_failed and server.poll() is None:
+            server.terminate()
+            try:
+                server.communicate(timeout=10)
+            except subprocess.TimeoutExpired:
+                server.kill()
+                server.communicate(timeout=5)
+        else:
+            server_out = server.communicate(timeout=TRANSFER_TIMEOUT + 60)[0]
+            if not client_failed and server.returncode != 0:
+                raise RuntimeError(f"server failed:\n{server_out}")
 
     client_data = json.loads((out / f"{cell_name}-run{run:02d}-client.json").read_text())
     if cell["transport"] == "quiclite":
         writes = client_data["writes"]
+        t0 = float(client_data.get("t0", writes[0][2] if writes else 0.0))
         arrived = json.loads((out / f"{cell_name}-run{run:02d}-server.json").read_text())["arrived"]
         write_time = {(int(row[0]), int(row[1])): float(row[2]) for row in writes}
         latencies = [
-            {"stream": int(row[0]), "index": int(row[1]),
-             "latency_ms": (float(row[2]) - write_time[(int(row[0]), int(row[1]))]) * 1000}
+            {
+                "stream": int(row[0]),
+                "index": int(row[1]),
+                "sent_at_s": round(max(0.0, write_time[(int(row[0]), int(row[1]))] - t0), 6),
+                "delivered_at_s": round(max(0.0, float(row[2]) - t0), 6),
+                "latency_ms": (float(row[2]) - write_time[(int(row[0]), int(row[1]))]) * 1000,
+            }
             for row in arrived
         ]
         expected_messages = math.ceil(len(writes))
@@ -591,11 +714,7 @@ def _real_run(
     else:
         latencies = list(client_data["latencies"])
         expected_messages = int(client_data["expected"])
-        drop = (
-            {"method": "iptables", "applied": ipt_applied, "rule": " ".join(ipt_rule)}
-            if use_iptables
-            else None
-        )
+        drop = ipt_result if use_iptables else None
     info = {
         "mode": "real",
         "seed": seed,

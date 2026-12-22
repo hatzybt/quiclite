@@ -154,12 +154,17 @@ def _save(figure: Any, path: Path) -> Path:
 
 
 def delivery_points(run: dict[str, Any], interval_s: float | None) -> dict[int, list[float]]:
-    """Per stream: the (write time + latency) of every delivered message, in seconds."""
+    """Per stream: relative delivery time of every delivered message, in seconds."""
     points: dict[int, list[float]] = {}
     for row in run["messages"]:
         stream = int(row["stream"])
-        index = int(row["index"])
-        x = (index * interval_s if interval_s else index) + float(row["latency_ms"]) / 1000.0
+        if "delivered_at_s" in row:
+            x = float(row["delivered_at_s"])
+        elif "sent_at_s" in row:
+            x = float(row["sent_at_s"]) + float(row["latency_ms"]) / 1000.0
+        else:
+            index = int(row["index"])
+            x = (index * interval_s if interval_s else index) + float(row["latency_ms"]) / 1000.0
         points.setdefault(stream, []).append(x)
     return points
 

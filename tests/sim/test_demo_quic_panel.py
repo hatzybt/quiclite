@@ -163,3 +163,29 @@ def test_tui_without_rich_explains_the_missing_extra() -> None:
     assert "demo" in res.stderr and "pip install" in res.stderr
     assert "Traceback" not in res.stderr
 
+
+@pytest.mark.timeout(30)
+def test_quic_panel_counts_whole_messages_not_packets() -> None:
+    """AUD-05: 16 KB messages must not be overcounted once per ~1.1 KB QUIC packet."""
+    args = SimpleNamespace(
+        streams=4,
+        duration=1.0,
+        interval_ms=20.0,
+        message_bytes=16384,
+        rtt_ms=20.0,
+        link_mbit=20.0,
+        seed=7,
+    )
+    panel = QuicPanel(args, Scheduler())
+    panel.advance(0.5)
+    for sid in panel.streams:
+        assert panel.counters.delivered_of(sid) <= panel.counters.sent.get(sid, 0)
+
+
+def test_demo_run_uses_keys_context_manager() -> None:
+    """AUD-05: demo.run enters Keys() context manager so POSIX cbreak mode is enabled."""
+    import inspect
+
+    src = inspect.getsource(demo.run)
+    assert "with Keys() as keys:" in src
+

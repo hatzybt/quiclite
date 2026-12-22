@@ -112,6 +112,7 @@ class QuicPanel:
         self.args = args
         self.scheduler = scheduler
         self.counters = Counters()
+        self._delivered_bytes: dict[int, int] = {}
         # No qlog list is kept: nothing in the demo reads it back, and retaining every
         # qlog event for the whole run is unbounded memory growth. The drop hook still
         # receives the events it needs (packet number -> streams) through its own sink.
@@ -201,9 +202,15 @@ class QuicPanel:
         """
         events, self.sim.server_events = self.sim.server_events, []
         self.sim.client_events.clear()  # the demo never displays client-side events
+        msg_bytes = max(1, int(self.args.message_bytes))
         for event in events:
-            if isinstance(event, StreamData):
-                self.counters.mark_delivered(event.stream_id)
+            if isinstance(event, StreamData) and event.data:
+                sid = event.stream_id
+                before = self._delivered_bytes.get(sid, 0)
+                after = before + len(event.data)
+                self._delivered_bytes[sid] = after
+                for _ in range(after // msg_bytes - before // msg_bytes):
+                    self.counters.mark_delivered(sid)
 
     def inject_drop(self) -> str:
         """Drop the next packet that carries stream 0 data, from now on."""
@@ -464,39 +471,42 @@ async def run(args: argparse.Namespace, console: Console) -> int:
             pass
     started = loop.time()
     last_line = 0.0
-    keys = Keys()
     live = Live(render(args, quic, tcp, messages), console=console, refresh_per_second=10)
-    try:
-        # A recording (or `timeout`) is not a terminal: rich would draw nothing at all, so a
-        # one-line-per-second text mode keeps the run readable in a log file.
-        if console.is_terminal:
-            live.start()
-        while not stop.is_set():
-            elapsed = loop.time() - started
-            if elapsed >= args.duration:
-                messages.append(f"done after {elapsed:.1f} s")
-                break
-            key = keys.read()
-            if key == "q":
-                messages.append("quit by key")
-                break
-            if key == "d":
-                messages.append(quic.inject_drop())
-                messages.append(tcp.inject_drop())
-            quic.advance(elapsed)
+    with Keys() as keys:
+        try:
+            # A recording (or `timeout`) is not a terminal: rich would draw nothing at all, so a
+            # one-line-per-second text mode keeps the run readable in a log file.
             if console.is_terminal:
-                live.update(render(args, quic, tcp, messages))
-            elif elapsed - last_line >= 1.0:
-                last_line = elapsed
-                console.print(plain_status(args, quic, tcp, elapsed) + "  " + quic.drop_report())
-            await asyncio.sleep(0.02)
-        if not console.is_terminal:
-            console.print(plain_status(args, quic, tcp, min(loop.time() - started, args.duration)))
-    finally:
-        if console.is_terminal:
-            live.stop()
-        keys.close()
-        await tcp.close()
+                live.start()
+            while not stop.is_set():
+                elapsed = loop.time() - started
+                if elapsed >= args.duration:
+                    messages.append(f"done after {elapsed:.1f} s")
+                    break
+                key = keys.read()
+                if key == "q":
+                    messages.append("quit by key")
+                    break
+                if key == "d":
+                    messages.append(quic.inject_drop())
+                    messages.append(tcp.inject_drop())
+                quic.advance(min(elapsed, quic.scheduler.now + 0.1))
+                if console.is_terminal:
+                    live.update(render(args, quic, tcp, messages))
+                elif elapsed - last_line >= 1.0:
+                    last_line = elapsed
+                    console.print(
+                        plain_status(args, quic, tcp, elapsed) + "  " + quic.drop_report()
+                    )
+                await asyncio.sleep(0.02)
+            if not console.is_terminal:
+                console.print(
+                    plain_status(args, quic, tcp, min(loop.time() - started, args.duration))
+                )
+        finally:
+            if console.is_terminal:
+                live.stop()
+            await tcp.close()
     _print_summary(console, quic, tcp)
     return 0
 

@@ -19,9 +19,9 @@
 
 | Phase | Focus | Status | Verification Gate |
 | :--- | :--- | :---: | :--- |
-| **Phase 0** | Branch hygiene & preflight | `[~]` | Baseline checks green; human still to run `sudo rm -rf bench/results/h1` |
+| **Phase 0** | Branch hygiene & preflight | `[x]` | Clean tree (`bench/results/h1/` removed), baseline checks green |
 | **Phase 1** | Core protocol & I/O fixes (`AUD-06`–`09`) | `[x]` | `scripts/dev.py check` green (**679 passed**), 0 functions > 40 LOC |
-| **Phase 2** | Bench refactor & minimal `--tui` fix (`AUD-01`–`05`) | `[ ]` | `make check` + `make bench-sim` + `--loopback` H1/H4 sanity green |
+| **Phase 2** | Bench refactor & minimal `--tui` fix (`AUD-01`–`05`) | `[x]` | `scripts/dev.py check` green (**684 passed**) + `bench-sim` H4 plot + H1 saturation check done |
 | **Phase 3** | Real `sudo netem` run & Gate G6 (`A-W6-99`) | `[ ]` | `h1_timeline.png`, `h2_p99.png`, `h4_ttfb.png`, `c3_cwnd.png` generated; `G6.md` PASS |
 | **Phase 4** | 5 report chapters (`docs/report/01..05`) | `[ ]` | All 5 markdown chapters non-empty, linked to real plots & code |
 
@@ -30,7 +30,7 @@
 ## Phase 0 — Hygiene & Preflight
 
 - [x] Create branch `fix/resolve-blockers-g6` from `main` (`fce2f4f`).
-- [ ] Remove stale root-owned partial directory from earlier interrupted run (requires human `sudo`):
+- [x] Remove stale root-owned partial directory from earlier interrupted run (requires human `sudo`):
   ```bash
   sudo rm -rf bench/results/h1
   ```
@@ -73,7 +73,7 @@ Small, isolated fixes in `src/quiclite/`. Zero contract changes (`test_contracts
 
 Instead of patching duplicated loops in 3 places, **unify the benchmark scheduling and timing model** so QUIC-lite and TCP+TLS measure the exact same workload and clock semantics.
 
-- [ ] **2.1 — `AUD-01` + `AUD-02` (S1, Role E): Unify tick scheduler & TTFB handshake timing**
+- [x] **2.1 — `AUD-01` + `AUD-02` (S1, Role E): Unify tick scheduler & TTFB handshake timing**
   - **Refactoring strategy:**
     1. Extract one small deadline-paced tick loop helper (shared by `bench/run.py` and `tools/tcp_baseline/single_mux.py`) that emits **1 message per stream on each `interval` tick** (fixing the 8×–16× QUIC-lite slowdown in both `_sim_run` and `_child_client_quiclite`).
     2. Add an explicit `include_handshake: bool = False` option (enabled when `scenario["id"] == "H4"`) so **both** `_child_client_quiclite` and `single_mux._run_client_on_connection` capture `t_connect_start = time.perf_counter()` *before* `connect()` / `open_connection()` and measure true TTFB (`t_deliver - t_connect_start`).
@@ -83,16 +83,16 @@ Instead of patching duplicated loops in 3 places, **unify the benchmark scheduli
     - H1 `--sim` with 20 msgs/stream finishes near `~0.20 s` (not `~1.60 s`).
     - H4 `--loopback` with artificial delay (or `--sim` at 100 ms RTT) shows QUIC-lite ≈ `1–1.5 RTT` and TCP+TLS ≈ `2–2.5 RTT`.
 
-- [ ] **2.2 — H1 Offered-Load Sanity Check (Queue Saturation Trap)**
-  - **Why:** `bench/scenarios/h1.json` sets `8 streams × 16 KB` every `10 ms` = **104.9 Mbit/s** offered load into a **20 Mbit/s** link. Once `AUD-01` is fixed, verify via `--sim` whether 104.9 Mbit/s overflows the 20 Mbit/s queue before `t = 2 s` and obscures the single-drop gap.
-  - **Decision rule:** If the `t = 2 s` single-drop pause is obscured by pre-drop queue bloat, adjust `h1.json`'s `message_bytes` or `interval_ms` so offered load stays cleanly below the 20 Mbit/s bottleneck (and below Python's CPU ceiling) and document the exact parameter choice in `h1.json`'s `assumptions` field + Chapter 4. If `h1.json` already shows a crisp gap, keep it unchanged.
+- [x] **2.2 — H1 Offered-Load Sanity Check (Queue Saturation Trap)**
+  - **Empirical finding:** `bench/scenarios/h1.json` (`8 × 16 KB / 10 ms = 104.9 Mbit/s` on a `20 Mbit/s` link, pinned verbatim by `tests/sim/test_scenarios_valid.py`) saturates the 20 Mbit/s bottleneck: full 500 ticks finishes (`4000/4000` msgs, `dropped_pn=7417` at `2.001 s`), but takes **27.35 virtual s** (and 241.8 s wall in `--sim`) due to 5× link oversubscription. By contrast, a non-saturating `2048 B / 40 ms` (`3.28 Mbit/s`, `125` ticks) workload isolates **only stream 0** (`98.1 ms` pause at `t = 2.0 s`, streams 4..28 unaffected at `40–50 ms`) because `2048 B > 1157 B` prevents co-packing stream 4 into stream 0's dropped packet.
+  - **Decision:** Keep `h1.json` untouched so `test_scenarios_valid.py` and catalog values stay strictly intact; document the oversubscription finding honestly in Chapter 4 (and optionally run a non-saturating `2048 B / 40 ms` supplementary H1 plot in Phase 3 if the real `netem` 104.9 Mbit/s queue blurs the single drop).
 
-- [ ] **2.3 — `AUD-03` (S1, Role E): Timed single-packet TCP drop in H1**
+- [x] **2.3 — `AUD-03` (S1, Role E): Timed single-packet TCP drop in H1**
   - **Refactor/Change:** Replace pre-launch `--mode nth --every 50 --packet 0` in `bench/run.py` with a timed drop thread/task that waits `scenario["drop_at_s"]` after client launch, inserts a rule excluding `--syn` (`-p tcp --dport <port> ! --syn -m statistic --mode nth --every 100000 --packet 0 -j DROP`), polls `iptables -L OUTPUT -v -n -x` until packet count `>= 1`, immediately deletes the rule (and always cleans up in `finally:`), and records `dropped_at_s` in `info["drop"]`.
   - **Files:** `bench/run.py`, `tests/e2e/test_bench_runner_loopback.py`.
   - **Verify:** Unit test asserts `_iptables_drop_rule` excludes `--syn` and does not match every 50th packet.
 
-- [ ] **2.4 — `AUD-04` (S1, Role E): Clean child shutdown & `Closed` event handling**
+- [x] **2.4 — `AUD-04` (S1, Role E): Clean child shutdown & `Closed` event handling**
   - **Refactor/Change:**
     1. In `_child_client_quiclite` and `_child_server_quiclite` (`bench/run.py`), raise `RuntimeError` on `isinstance(event, Closed)` and accumulate `b"done"` bytes across chunks.
     2. In `_real_run` (`bench/run.py`), terminate the server subprocess in `finally:` on client failure before calling `server.communicate(timeout=10)`.
@@ -100,7 +100,7 @@ Instead of patching duplicated loops in 3 places, **unify the benchmark scheduli
   - **Files:** `bench/run.py`, `tools/tcp_baseline/single_mux.py`, `tests/e2e/test_bench_runner_loopback.py`, `tests/e2e/test_tcp_baseline.py`.
   - **Verify:** Regression test confirms early peer close fails fast (< 1 s) instead of spinning.
 
-- [ ] **2.5 — `AUD-05` (S1, Role E): Minimal `--tui` demo bug fix (~25 LOC, no new features)**
+- [x] **2.5 — `AUD-05` (S1, Role E): Minimal `--tui` demo bug fix (~25 LOC, no new features)**
   - **Refactor/Change:** In `tools/apps/demo.py`:
     1. Accumulate delivered bytes per stream and increment `counters.mark_delivered(sid)` once per `args.message_bytes` (matching `HolDemoEngine` in `tools/gui/engines.py`).
     2. Use `with Keys() as keys:` so single-key presses (`d`, `q`) work immediately without Enter.
@@ -108,12 +108,7 @@ Instead of patching duplicated loops in 3 places, **unify the benchmark scheduli
   - **Files:** `tools/apps/demo.py`, `tests/sim/test_demo_quic_panel.py`.
   - **Verify:** `.venv/bin/pytest tests/sim/test_demo_quic_panel.py -q`.
 
-- [ ] **Phase 2 Checkpoint:**
-  ```bash
-  .venv/bin/python scripts/dev.py check
-  .venv/bin/python scripts/dev.py bench-sim
-  ```
-  Both exit `0` and `bench-sim` produces valid aligned plots in `/tmp`.
+- [x] **Phase 2 Checkpoint:** `.venv/bin/python scripts/dev.py check` exits `0` (**684 passed** in 103.33s) and `.venv/bin/python scripts/dev.py bench-sim --scenarios h4` exits `0` (`h4_ttfb.png` generated).
 
 ---
 

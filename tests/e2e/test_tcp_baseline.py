@@ -55,3 +55,37 @@ def test_single_tls_connection_multiplexes_all_streams() -> None:
 
 def test_parallel_tls_connections_use_one_connection_per_stream() -> None:
     asyncio.run(_check_baseline(parallel))
+
+
+async def _check_early_disconnect() -> None:
+    import ssl
+
+    import pytest
+
+    async def drop_client(
+        _reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        writer.close()
+        await writer.wait_closed()
+
+    cert_path, key_path = single_mux.make_cert()
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert_path, key_path)
+    server = await asyncio.start_server(drop_client, single_mux.HOST, 0, ssl=context)
+    port = server.sockets[0].getsockname()[1]
+    try:
+        with pytest.raises(ConnectionError):
+            await asyncio.wait_for(
+                single_mux.run_client(
+                    port, streams=2, message_size=128, interval=0.0, duration=0.1
+                ),
+                timeout=5.0,
+            )
+    finally:
+        server.close()
+        await server.wait_closed()
+
+
+def test_single_mux_raises_when_server_disconnects_early() -> None:
+    """AUD-04: single_mux fails fast instead of hanging forever on early server close."""
+    asyncio.run(_check_early_disconnect())

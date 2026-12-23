@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from bench import run as bench_run_mod
 from bench import windivert as windivert_mod
 from bench.env import RunConfig
 from bench.run import cells_of, load_scenario, main
@@ -23,6 +24,7 @@ from bench.windivert import (
     WinDivertShaper,
     build_filter,
 )
+from tools.gui.engines import benchmarks as benchmarks_mod
 from tools.gui.engines.benchmarks import (
     DEFAULT_RESULTS_DIR,
     DEFAULT_WIN_RESULTS_DIR,
@@ -151,7 +153,7 @@ def test_run_config_rejects_loopback_and_windivert_together() -> None:
 def test_cli_refuses_windivert_on_non_windows(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, extra_flags: list[str]
 ) -> None:
-    monkeypatch.setattr(os, "name", "posix")
+    monkeypatch.setattr(bench_run_mod, "_is_windows", lambda: False)
     with pytest.raises(SystemExit) as excinfo:
         main(["--scenario", "h4", "--windivert", *extra_flags, "--out", str(tmp_path)])
     assert "only supported on Windows" in str(excinfo.value)
@@ -161,7 +163,7 @@ def test_cli_refuses_windivert_on_non_windows(
 def test_cli_rejects_windivert_combined_with_other_modes_on_windows(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, conflict_flag: str
 ) -> None:
-    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr(bench_run_mod, "_is_windows", lambda: True)
     with pytest.raises(SystemExit) as excinfo:
         main(["--scenario", "h4", "--windivert", conflict_flag, "--out", str(tmp_path)])
     assert excinfo.value.code == 2
@@ -316,7 +318,7 @@ def test_benchmark_manager_reports_backend_and_allows_win_results_dir(
     ) -> None:
         launched.append((kind, cmd, follow_cmd))
 
-    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr(benchmarks_mod, "_is_windows", lambda: True)
     monkeypatch.setattr(manager, "_launch", _fake_launch)
 
     asyncio.run(manager.start_run(scenario="h4", sim=False, runs=3, auto_plot=True))

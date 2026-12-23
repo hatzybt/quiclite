@@ -22,9 +22,14 @@ DEFAULT_SIM_RESULTS_DIR = Path(tempfile.gettempdir()) / "quiclite-bench-sim"
 ALLOWED_SCENARIOS = ("h1", "h2", "h3", "h4", "h5")
 
 
+def _is_windows() -> bool:
+    """Return True when running on Windows."""
+    return os.name == "nt"
+
+
 def _default_real_results_dir() -> Path:
     """Return the platform-specific default output folder for real benchmark runs."""
-    return DEFAULT_WIN_RESULTS_DIR if os.name == "nt" else DEFAULT_RESULTS_DIR
+    return DEFAULT_WIN_RESULTS_DIR if _is_windows() else DEFAULT_RESULTS_DIR
 
 
 @dataclass
@@ -146,7 +151,7 @@ class BenchmarkManager:
                 "logs": list(job.logs)[-120:],
             }
 
-        is_windows = os.name == "nt"
+        is_windows = _is_windows()
         has_root = (
             is_windows_admin()
             if is_windows
@@ -180,7 +185,7 @@ class BenchmarkManager:
         if scenario != "all" and scenario not in ALLOWED_SCENARIOS:
             return {"ok": False, "message": f"Unknown scenario {scenario!r}"}
 
-        is_windows = os.name == "nt"
+        is_windows = _is_windows()
         out_dir = DEFAULT_SIM_RESULTS_DIR if sim else _default_real_results_dir()
         cmd = [sys.executable, str(REPO_ROOT / "bench" / "run.py")]
         if scenario == "all":

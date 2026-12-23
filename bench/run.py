@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -554,12 +555,15 @@ def run_scenario(
     return summary
 
 
+def _is_windows() -> bool:
+    """Return True when running on Windows."""
+    return os.name == "nt"
+
+
 def _resolve_run_config(
     args: argparse.Namespace, parser: argparse.ArgumentParser
 ) -> RunConfig:
     """Validate CLI mode flags and build an immutable ``RunConfig``."""
-    import os
-
     timeout = args.timeout if args.timeout is not None else 300.0
     if args.role is not None:
         return RunConfig(
@@ -568,7 +572,7 @@ def _resolve_run_config(
             transfer_timeout=timeout,
         )
 
-    if args.windivert and os.name != "nt":
+    if args.windivert and not _is_windows():
         raise SystemExit(
             "--windivert is only supported on Windows. On Linux use netem (sudo), "
             "or use --sim / --loopback."
@@ -577,7 +581,7 @@ def _resolve_run_config(
         parser.error("--windivert cannot be combined with --sim or --loopback")
 
     use_windivert = bool(args.windivert) or (
-        os.name == "nt" and not args.sim and not args.loopback
+        _is_windows() and not args.sim and not args.loopback
     )
     return RunConfig(
         loopback=args.loopback,

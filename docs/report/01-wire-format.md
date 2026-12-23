@@ -2,7 +2,7 @@
 
 > **Owner:** Role A (Wire Format & Core Connection) — Task `A-W7-01`
 > **Assignment mapping:** Feeds **Chương 2 (Kiến trúc tổng thể & Đặc tả gói tin)** and **Chương 3 — Member A (Chi tiết cài đặt)**.
-> **Primary sources:** `docs/spec/01-wire-format.md`, `docs/spec/02-contracts.md`, `docs/spec/03-algorithms.md` §§3–4, 8, `src/quiclite/wire/`, `src/quiclite/core/connection.py`, ADRs `0001`, `0006`, `0009`, `0012`.
+> **Primary sources:** `docs/spec/01-wire-format.md`, `docs/spec/02-contracts.md`, `docs/spec/03-algorithms.md` §§3–4, 8, `src/quiclite/wire/`, `src/quiclite/core/connection.py`, ADRs `0001`, `0006`, `0009`, `0012`, `0013`.
 
 ---
 
@@ -25,19 +25,19 @@ QUIC-lite enforces a strict three-layer **Sans-I/O** architecture across five te
 ```text
 +-------------------------------------------------------------------+
 |  io/  (Role D)  — asyncio UDP sockets, loop.time(), SystemRandom  |
-|  api.py (connect/serve), endpoint.py (ServerEndpoint, Driver)     |
+|  api.py (connect/serve, QuicConnection, QuicServer)               |
 +---------------------------------+---------------------------------+
                                   | bytes + float now + Event queue
                                   v
 +-------------------------------------------------------------------+
 |  core/Connection  (Role A)  — pure state machine, zero I/O        |
-|  +--------------+  +--------------+  +--------------------------+ |
-|  | core/streams |  | core/recovery|  | core/crypto              | |
-|  | (Role B)     |  | (Role C)     |  | (Role D)                 | |
-|  | SendStream   |  | RttEstimator |  | Handshake (X25519+Ed25519)|
-|  | RecvStream   |  | LossDetector |  | HKDF-SHA256 + AES-128-GCM| |
-|  | StreamManager|  | NewReno CC   |  |                          | |
-|  +--------------+  +--------------+  +--------------------------+ |
+|  +---------------+  +---------------+  +------------------------+ |
+|  | core/streams  |  | core/recovery |  | core/crypto            | |
+|  | (Role B)      |  | (Role C)      |  | (Role D)               | |
+|  | StreamManager |  | Recovery      |  | Handshake              | |
+|  | (_SendState,  |  | (loss.py: RTT,|  | (X25519 + Ed25519)     | |
+|  |  _RecvState)  |  | Loss, NewReno)|  | HKDF-SHA256+AES-128-GCM| |
+|  +---------------+  +---------------+  +------------------------+ |
 +---------------------------------+---------------------------------+
                                   | encode / decode
                                   v
@@ -156,9 +156,9 @@ With AES-128-GCM enabled, the 19-byte plaintext payload (`StreamFrame || AckFram
 1. If the connection is closed, return `[]`. If a `CONNECTION_CLOSE` is pending, emit one packet containing a budget-fitted `CloseFrame`, mark the connection closed, and return it.
 2. Otherwise build up to 20 datagrams per call. Each datagram computes `budget = max_datagram_size - 17 - (16 if sealed else 0)`.
 3. If `ack_tracker.should_send_ack()` is true, append an `AckFrame` (whose `delay_us` measures time since the largest packet arrived) and mark the ACK sent.
-4. If `crypto_queue` is non-empty and the handshake is incomplete, pack queued `CRYPTO` frames into a plaintext `HANDSHAKE` packet. The client's very first datagram (`ClientHello`) is padded with `PaddingFrame` to exactly 1,200 bytes (anti-amplification / MTU probe).
-5. Otherwise, once `_handshake_complete()` is true (client: keys derived; server: first `ONE_RTT` packet accepted — no 0-RTT server data, fixing `AUD-07`) and either `recovery.can_send(1200)` or a PTO probe is pending, pull `STREAM` frames from `streams.pop_frames(budget_left)`.
-6. If a PTO probe is active and no ack-eliciting frame was added yet, `_probe_frames()` selects: unacked `CRYPTO` while handshake is incomplete, else fresh stream data, else the trimmed oldest unacked stream range (ADRs 0003, 0006, 0010), else `PingFrame`. Two probe packets are emitted per PTO.
+4. If `handshake.has_pending()` is true, pack queued `CRYPTO` frames via `handshake.pop_crypto(budget_left)` into a plaintext `HANDSHAKE` packet. The client's very first datagram (`ClientHello`) is padded with `PaddingFrame` to exactly 1,200 bytes (anti-amplification / MTU probe).
+5. Otherwise, once `handshake.done` is true (client: keys derived; server: first `ONE_RTT` packet accepted — no 0-RTT server data, fixing `AUD-07`) and either `recovery.can_send(1200)` or a PTO probe (`recovery.probe_needed`) is pending, pull `STREAM` frames from `streams.pop_frames(budget_left)`.
+6. If a PTO probe is active and no ack-eliciting frame was added yet, `_probe_frames()` selects: `handshake.probe_frames()` while `handshake.done` is false, else fresh stream data, else `streams.oldest_unacked(budget_left)` (ADRs 0003, 0006, 0010, 0013), else `PingFrame`. Two probe packets are emitted per PTO, calling `recovery.consume_probe()` after each emitted probe.
 7. Encode frames, seal with AES-128-GCM if `ONE_RTT` and `encrypt=True`, assign the next monotonic `pn`, and track ack-eliciting packets in `Recovery` (ACK-only packets are never tracked).
 8. Update `_last_activity` on an ack-eliciting send **only if** a valid packet has been received since the previous send-reset (ADR 0012 / RFC 9000 §10.1), preventing repeated PTO probes from extending `idle_deadline` under a permanent blackhole (`AUD-06`).
 

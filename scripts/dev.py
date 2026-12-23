@@ -114,20 +114,28 @@ def target_bench_sim(args: argparse.Namespace) -> int:
 
 
 def target_bench(args: argparse.Namespace) -> int:
-    """Real netem measurements - Linux only, needs root."""
-    if sys.platform != "linux":
+    """Real measurements: netem (Linux, root) or WinDivert (Windows, Admin)."""
+    if sys.platform == "win32":
+        out = Path(args.out) if args.out else ROOT / "bench" / "results-win"
+        run_extra = ["--windivert"]
+        plot_extra = ["--out", str(out)]
+    elif sys.platform == "linux":
+        out = Path(args.out) if args.out else ROOT / "bench" / "results"
+        run_extra = []
+        plot_extra = []
+    else:
         print(
-            "make bench / python scripts/dev.py bench needs Linux netem namespaces and root.\n"
-            "On Windows: use WSL2 (see docs/manual/00-environment.md), or run the dry run:\n"
+            "make bench / python scripts/dev.py bench needs Linux netem namespaces (root) "
+            "or Windows WinDivert (Admin).\n"
+            "On macOS, run the simulator dry run:\n"
             "    python scripts/dev.py bench-sim",
             file=sys.stderr,
         )
         return 2
-    out = Path(args.out) if args.out else ROOT / "bench" / "results"
-    code = _run([PY, "bench/run.py", "--all", "--out", str(out)])
+    code = _run([PY, "bench/run.py", "--all", *run_extra, "--out", str(out)])
     if code != 0:
         return code
-    return _run([PY, "bench/plot.py", "--results", str(out)])
+    return _run([PY, "bench/plot.py", "--results", str(out), *plot_extra])
 
 
 def target_soak(args: argparse.Namespace) -> int:
@@ -162,8 +170,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--scenarios", nargs="+", default=None, help="scenario ids (default: h1 h2 h3 h4)"
     )
 
-    sub.add_parser("bench", help="real netem benchmarks (Linux, root)").add_argument(
-        "--out", default=None, help="output directory (default: bench/results)"
+    sub.add_parser(
+        "bench", help="real benchmarks (Linux netem / Windows WinDivert)"
+    ).add_argument(
+        "--out",
+        default=None,
+        help="output directory (default: bench/results or bench/results-win)",
     )
     soak = sub.add_parser("soak", help="seeded simulator soak")
     soak.add_argument("--seeds", type=int, default=1000)

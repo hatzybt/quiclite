@@ -16,28 +16,45 @@ NETEM_LOG = "netem_setup.txt"
 
 @dataclass(frozen=True)
 class RunConfig:
-    """Immutable execution parameters for real/loopback benchmark runs (no module globals)."""
+    """Immutable execution parameters for netem, loopback, or WinDivert benchmark runs."""
 
     loopback: bool = False
+    windivert: bool = False
     transfer_timeout: float = 300.0
     port: int = 4433
     client_core: str = "0"
     server_core: str = "1"
 
+    def __post_init__(self) -> None:
+        if self.loopback and self.windivert:
+            raise ValueError("loopback and windivert are mutually exclusive")
+
+    @property
+    def uses_loopback(self) -> bool:
+        """True when client and server communicate over 127.0.0.1 (loopback or WinDivert)."""
+        return self.loopback or self.windivert
+
+    @property
+    def backend(self) -> str:
+        """Link backend label for metadata: ``windivert``, ``loopback``, or ``netem``."""
+        if self.windivert:
+            return "windivert"
+        return "loopback" if self.loopback else "netem"
+
     @property
     def client_ip(self) -> str:
-        """Client IP address (loopback or netns ``qa``)."""
-        return "127.0.0.1" if self.loopback else "10.99.0.1"
+        """Client IP address (loopback/WinDivert or netns ``qa``)."""
+        return "127.0.0.1" if self.uses_loopback else "10.99.0.1"
 
     @property
     def server_ip(self) -> str:
-        """Server IP address (loopback or netns ``qb``)."""
-        return "127.0.0.1" if self.loopback else "10.99.0.2"
+        """Server IP address (loopback/WinDivert or netns ``qb``)."""
+        return "127.0.0.1" if self.uses_loopback else "10.99.0.2"
 
     @property
     def bind_port(self) -> int:
-        """Server bind port (ephemeral 0 in loopback mode, else configured port)."""
-        return 0 if self.loopback else self.port
+        """Server bind port (ephemeral 0 in loopback/WinDivert mode, else configured port)."""
+        return 0 if self.uses_loopback else self.port
 
 
 def run_cmd(cmd: list[str], *, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -108,9 +125,9 @@ def build_child_command(
     core: str | None,
     cfg: RunConfig,
 ) -> list[str]:
-    """Command line to spawn a benchmark child inside netns (or directly in loopback mode)."""
+    """Command line to spawn a benchmark child inside netns (or directly in loopback/WinDivert)."""
     base = [sys.executable, str(script), *args]
-    if cfg.loopback:
+    if cfg.uses_loopback:
         return base
     prefix = ["ip", "netns", "exec", namespace]
     if core is not None:
@@ -125,6 +142,8 @@ def meta_header(cfg: RunConfig = DEFAULT_RUN_CONFIG) -> dict[str, Any]:
     """Machine and revision metadata saved alongside every benchmark run."""
     commit = run_cmd(["git", "rev-parse", "HEAD"], check=False).stdout.strip() or "unknown"
     return {
+        "platform": platform.system(),
+        "backend": cfg.backend,
         "kernel": platform.release(),
         "python": platform.python_version(),
         "machine": platform.node(),

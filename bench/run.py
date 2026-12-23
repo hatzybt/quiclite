@@ -49,11 +49,19 @@ from bench.env import (  # noqa: E402
 )
 from bench.stats import discard_warmup, median_iqr, percentiles  # noqa: E402
 from bench.transports import get_adapter, stream_ids  # noqa: E402
+from bench.windivert import (  # noqa: E402
+    DEFAULT_QUEUE_LIMIT,
+    LinkShaperConfig,
+    WinDivertShaper,
+    is_windows_admin,
+    windivert_available,
+)
 from quiclite.core.interfaces import Config, StreamData  # noqa: E402
 from tools.sim.scenario import make_pair  # noqa: E402
 
 SCENARIO_DIR = REPO_ROOT / "bench" / "scenarios"
 SCENARIO_NAMES = ("h1", "h2", "h3", "h4", "h5")
+WINDIVERT_LOG = "windivert_setup.txt"
 SIM_MAX_TIME = 600.0
 SIM_WATCHDOG = 5_000_000
 _iptables_drop_rule = iptables_drop_rule
@@ -68,10 +76,14 @@ def load_scenario(name: str) -> dict[str, Any]:
     return data
 
 
-def cells_of(scenario: dict[str, Any]) -> list[dict[str, Any]]:
+def cells_of(scenario: dict[str, Any], *, windivert: bool = False) -> list[dict[str, Any]]:
     """The product transports x loss x rtt x streams (and tcp_congestion for H5)."""
     out: list[dict[str, Any]] = []
-    tcp_ccs: list[str | None] = scenario.get("tcp_congestion") or [None]
+    scenario_congestion = scenario.get("tcp_congestion")
+    if scenario_congestion and windivert:
+        tcp_ccs: list[str | None] = ["win-default"]
+    else:
+        tcp_ccs = scenario_congestion or [None]
     for transport in scenario["transports"]:
         ccs: list[str | None] = tcp_ccs if transport.startswith("tcp") else [None]
         for cc in ccs:
@@ -216,7 +228,39 @@ def _child_args(role: str, cell_file: Path, cfg: RunConfig) -> list[str]:
     args = ["--role", role, "--cell-file", str(cell_file), "--timeout", str(cfg.transfer_timeout)]
     if cfg.loopback:
         args.append("--loopback")
+    if cfg.windivert:
+        args.append("--windivert")
     return args
+
+
+def _uses_external_tcp_drop(adapter: Any, scenario: dict[str, Any]) -> bool:
+    """True when the cell relies on iptables (Linux) or WinDivert (Windows) for H1 TCP drop."""
+    return bool(adapter.uses_iptables_drop and "drop_at_s" in scenario)
+
+
+def _start_windivert_shaper(
+    scenario: dict[str, Any],
+    cell: dict[str, Any],
+    seed: int,
+    out: Path,
+    prefix: str,
+    *,
+    drop_tcp: bool,
+) -> WinDivertShaper:
+    """Open and start a port-scoped WinDivert shaper from ``server-ready.json``."""
+    ready = read_json(out / f"{prefix}-server-ready.json")
+    server_port = int(ready["port"])
+    shaper_cfg = LinkShaperConfig(
+        rtt_ms=float(cell["rtt_ms"]),
+        loss_percent=float(cell["loss_percent"]),
+        rate_mbit=float(scenario["link_mbit"]),
+        seed=seed,
+        tcp_drop_at_s=float(scenario["drop_at_s"]) if drop_tcp else None,
+        tcp_drop_stream=int(scenario.get("drop_stream", 0)),
+    )
+    shaper = WinDivertShaper(server_port, shaper_cfg)
+    shaper.start()
+    return shaper
 
 
 def _real_run(
@@ -228,7 +272,7 @@ def _real_run(
     run: int,
     cfg: RunConfig = DEFAULT_RUN_CONFIG,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Run one cell once over netem namespaces or loopback and return (latencies, run info)."""
+    """Run one cell once over netem namespaces, WinDivert, or loopback."""
     adapter = get_adapter(cell["transport"])
     prefix = f"{cell_name}-run{run:02d}"
     cell_file = out / "cells" / f"{cell_name}.json"
@@ -246,10 +290,15 @@ def _real_run(
     for suffix in ("-client.json", "-server.json", "-server-ready.json"):
         (out / f"{prefix}{suffix}").unlink(missing_ok=True)
 
-    use_iptables = not cfg.loopback and adapter.uses_iptables_drop and "drop_at_s" in scenario
+    external_drop = _uses_external_tcp_drop(adapter, scenario)
+    use_iptables = cfg.backend == "netem" and external_drop
+    use_windivert_drop = cfg.windivert and external_drop
     ipt_stop = threading.Event()
     ipt_result: dict[str, Any] = {}
     ipt_thread: threading.Thread | None = None
+    shaper: WinDivertShaper | None = None
+    windivert_drop: dict[str, Any] | None = None
+    capture_error: BaseException | None = None
 
     script = Path(__file__)
     server_cmd = build_child_command(
@@ -265,7 +314,13 @@ def _real_run(
     client_failed = False
     try:
         wait_for_file(out / f"{prefix}-server-ready.json", 60.0)
+        if cfg.windivert:
+            shaper = _start_windivert_shaper(
+                scenario, cell, seed, out, prefix, drop_tcp=use_windivert_drop
+            )
         t_client_start = time.perf_counter()
+        if shaper is not None:
+            shaper.set_start_time(t_client_start)
         client = subprocess.Popen(
             client_cmd, cwd=REPO_ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
         )
@@ -295,16 +350,25 @@ def _real_run(
         ipt_stop.set()
         if ipt_thread is not None:
             ipt_thread.join(timeout=5.0)
-        if client_failed and server.poll() is None:
-            terminate_process(server, timeout=10.0)
-        else:
-            server_out = server.communicate(timeout=cfg.transfer_timeout + 60)[0]
-            if not client_failed and server.returncode != 0:
-                raise RuntimeError(f"server failed:\n{server_out}")
+        try:
+            if client_failed and server.poll() is None:
+                terminate_process(server, timeout=10.0)
+            else:
+                server_out = server.communicate(timeout=cfg.transfer_timeout + 60)[0]
+                if not client_failed and server.returncode != 0:
+                    raise RuntimeError(f"server failed:\n{server_out}")
+        finally:
+            if shaper is not None:
+                if use_windivert_drop:
+                    windivert_drop = shaper.drop_summary()
+                shaper.stop()
+                capture_error = shaper.capture_error
 
-    latencies, expected_messages, drop = adapter.collect_result(
-        out, prefix, ipt_result if use_iptables else None
-    )
+    if capture_error is not None:
+        raise RuntimeError(f"WinDivert capture failed: {capture_error}") from capture_error
+
+    drop_meta = ipt_result if use_iptables else windivert_drop
+    latencies, expected_messages, drop = adapter.collect_result(out, prefix, drop_meta)
     info = {
         "mode": "real",
         "seed": seed,
@@ -383,16 +447,24 @@ def run_scenario(
     (out / "runs").mkdir(parents=True, exist_ok=True)
     (out / "cells").mkdir(parents=True, exist_ok=True)
 
+    backend = "sim" if sim else cfg.backend
     summary: dict[str, Any] = {
         **meta_header(cfg),
         "scenario": scenario["id"],
         "mode": "sim" if sim else "real",
+        "backend": backend,
         "cells": [],
         "tc_commands": [],
     }
+    if not sim and cfg.windivert and scenario.get("tcp_congestion"):
+        summary["tcp_congestion_note"] = (
+            "Windows does not expose per-socket TCP_CONGESTION; collapsed "
+            f"{scenario['tcp_congestion']} to ['win-default']."
+        )
     per_cell_runs = runs if runs is not None else (1 if sim else scenario["runs_per_cell"])
 
-    for cell in cells_of(scenario):
+    windivert_log_lines: list[str] = []
+    for cell in cells_of(scenario, windivert=(not sim and cfg.windivert)):
         cell_name = cell_id(scenario["id"], cell)
         if sim and cell["transport"] != "quiclite":
             summary["cells"].append(
@@ -411,10 +483,22 @@ def run_scenario(
             _load_cached_run(out / "runs" / f"{cell_name}-run{run:02d}.jsonl") if resume else None
             for run in range(per_cell_runs)
         ]
-        needs_netem = not sim and not cfg.loopback and any(item is None for item in cached)
+        needs_netem = (
+            not sim and cfg.backend == "netem" and any(item is None for item in cached)
+        )
         if needs_netem:
             summary["tc_commands"] = setup_namespaces(
                 cell["rtt_ms"], cell["loss_percent"], scenario["link_mbit"], out / NETEM_LOG
+            )
+        if not sim and cfg.windivert:
+            adapter = get_adapter(cell["transport"])
+            cell_tcp_drop = (
+                scenario.get("drop_at_s") if _uses_external_tcp_drop(adapter, scenario) else None
+            )
+            windivert_log_lines.append(
+                f"{cell_name}: rtt_ms={cell['rtt_ms']} loss_percent={cell['loss_percent']} "
+                f"rate_mbit={scenario['link_mbit']} queue_limit={DEFAULT_QUEUE_LIMIT} "
+                f"tcp_drop_at_s={cell_tcp_drop}"
             )
         all_runs: list[list[dict[str, Any]]] = []
         infos: list[dict[str, Any]] = []
@@ -464,8 +548,42 @@ def run_scenario(
         )
         print(f"{cell_name}: {summary['cells'][-1].get('messages', 0)} messages")
 
+    if windivert_log_lines:
+        (out / WINDIVERT_LOG).write_text("\n".join(windivert_log_lines) + "\n", encoding="utf-8")
     write_json(out / "meta.json", summary)
     return summary
+
+
+def _resolve_run_config(
+    args: argparse.Namespace, parser: argparse.ArgumentParser
+) -> RunConfig:
+    """Validate CLI mode flags and build an immutable ``RunConfig``."""
+    import os
+
+    timeout = args.timeout if args.timeout is not None else 300.0
+    if args.role is not None:
+        return RunConfig(
+            loopback=args.loopback,
+            windivert=args.windivert,
+            transfer_timeout=timeout,
+        )
+
+    if args.windivert and os.name != "nt":
+        raise SystemExit(
+            "--windivert is only supported on Windows. On Linux use netem (sudo), "
+            "or use --sim / --loopback."
+        )
+    if args.windivert and (args.sim or args.loopback):
+        parser.error("--windivert cannot be combined with --sim or --loopback")
+
+    use_windivert = bool(args.windivert) or (
+        os.name == "nt" and not args.sim and not args.loopback
+    )
+    return RunConfig(
+        loopback=args.loopback,
+        windivert=use_windivert,
+        transfer_timeout=timeout,
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -482,6 +600,11 @@ def main(argv: list[str] | None = None) -> int:
         help="debug the real path on 127.0.0.1 without namespaces (no emulated link)",
     )
     parser.add_argument(
+        "--windivert",
+        action="store_true",
+        help="use the Windows WinDivert loopback shaper (requires Administrator + pydivert)",
+    )
+    parser.add_argument(
         "--resume",
         action="store_true",
         help="reuse finished runs/*.jsonl logs already present under --out",
@@ -490,11 +613,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--role", choices=("client", "server"), help=argparse.SUPPRESS)
     parser.add_argument("--cell-file", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
-
-    cfg = RunConfig(
-        loopback=args.loopback,
-        transfer_timeout=args.timeout if args.timeout is not None else 300.0,
-    )
+    cfg = _resolve_run_config(args, parser)
 
     if args.role is not None:
         import asyncio
@@ -514,14 +633,18 @@ def main(argv: list[str] | None = None) -> int:
     if not args.sim and not cfg.loopback:
         import os
 
-        if os.name == "nt":
-            raise SystemExit(
-                "real runs need Linux netem namespaces, which Windows does not have. Use "
-                "--sim for the simulator, --loopback to debug the real path on 127.0.0.1, or "
-                "run the measurement under WSL2: sudo python bench/run.py --scenario h1 "
-                "--out bench/results/h1"
-            )
-        if os.geteuid() != 0:
+        if cfg.windivert:
+            if not is_windows_admin():
+                raise SystemExit(
+                    "WinDivert runs need an Administrator PowerShell/terminal on Windows. "
+                    "Use --sim for the simulator or --loopback to debug without link shaping."
+                )
+            if not windivert_available():
+                raise SystemExit(
+                    'pydivert is not installed. Install it on Windows with: '
+                    'pip install -e ".[bench,bench-win]"'
+                )
+        elif os.geteuid() != 0:
             raise SystemExit(
                 "real runs need root (netem namespaces). Use --sim for a dry run, or ask a "
                 "human to run: sudo python bench/run.py --scenario h1 --out bench/results/h1"

@@ -12,11 +12,19 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from bench.windivert import is_windows_admin, windivert_available
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCENARIO_DIR = REPO_ROOT / "bench" / "scenarios"
 DEFAULT_RESULTS_DIR = REPO_ROOT / "bench" / "results"
+DEFAULT_WIN_RESULTS_DIR = REPO_ROOT / "bench" / "results-win"
 DEFAULT_SIM_RESULTS_DIR = Path(tempfile.gettempdir()) / "quiclite-bench-sim"
 ALLOWED_SCENARIOS = ("h1", "h2", "h3", "h4", "h5")
+
+
+def _default_real_results_dir() -> Path:
+    """Return the platform-specific default output folder for real benchmark runs."""
+    return DEFAULT_WIN_RESULTS_DIR if os.name == "nt" else DEFAULT_RESULTS_DIR
 
 
 @dataclass
@@ -42,7 +50,12 @@ class BenchmarkManager:
         self.extra_roots: list[Path] = []
 
     def allowed_roots(self) -> list[Path]:
-        roots = [DEFAULT_RESULTS_DIR, DEFAULT_SIM_RESULTS_DIR, *self.extra_roots]
+        roots = [
+            DEFAULT_RESULTS_DIR,
+            DEFAULT_WIN_RESULTS_DIR,
+            DEFAULT_SIM_RESULTS_DIR,
+            *self.extra_roots,
+        ]
         seen: list[Path] = []
         for root in roots:
             resolved = root.resolve()
@@ -133,14 +146,25 @@ class BenchmarkManager:
                 "logs": list(job.logs)[-120:],
             }
 
+        is_windows = os.name == "nt"
+        has_root = (
+            is_windows_admin()
+            if is_windows
+            else (hasattr(os, "geteuid") and os.geteuid() == 0)
+        )
+        real_backend = (
+            "windivert" if is_windows else ("netem" if sys.platform == "linux" else "unsupported")
+        )
         return {
             "scenarios": scenarios,
             "plots": plots,
             "summaries": summaries[:16],
             "job": job_view,
-            "has_root": hasattr(os, "geteuid") and os.geteuid() == 0,
+            "has_root": has_root,
+            "real_backend": real_backend,
+            "windivert_available": windivert_available(),
             "default_sim_out": str(DEFAULT_SIM_RESULTS_DIR),
-            "default_real_out": str(DEFAULT_RESULTS_DIR),
+            "default_real_out": str(_default_real_results_dir()),
         }
 
     async def start_run(
@@ -156,7 +180,8 @@ class BenchmarkManager:
         if scenario != "all" and scenario not in ALLOWED_SCENARIOS:
             return {"ok": False, "message": f"Unknown scenario {scenario!r}"}
 
-        out_dir = DEFAULT_SIM_RESULTS_DIR if sim else DEFAULT_RESULTS_DIR
+        is_windows = os.name == "nt"
+        out_dir = DEFAULT_SIM_RESULTS_DIR if sim else _default_real_results_dir()
         cmd = [sys.executable, str(REPO_ROOT / "bench" / "run.py")]
         if scenario == "all":
             cmd.append("--all")
@@ -164,6 +189,8 @@ class BenchmarkManager:
             cmd.extend(["--scenario", scenario])
         if sim:
             cmd.append("--sim")
+        elif is_windows:
+            cmd.append("--windivert")
         if runs is not None and runs >= 1:
             cmd.extend(["--runs", str(min(runs, 30))])
         cmd.extend(["--out", str(out_dir)])
@@ -186,7 +213,7 @@ class BenchmarkManager:
     async def start_plot(self, *, sim: bool = False) -> dict[str, Any]:
         if self._proc is not None and self._proc.returncode is None:
             return {"ok": False, "message": "A benchmark job is already running"}
-        src_dir = DEFAULT_SIM_RESULTS_DIR if sim else DEFAULT_RESULTS_DIR
+        src_dir = DEFAULT_SIM_RESULTS_DIR if sim else _default_real_results_dir()
         out_dir = (src_dir / "plots") if sim else src_dir
         cmd = [
             sys.executable,

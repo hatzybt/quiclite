@@ -62,6 +62,34 @@ python bench/plot.py --results bench/results
 - No root? `make bench` fails on purpose with a clear message (`real runs need root ...`); use
   `make bench-sim`, or ask a human with root to run it.
 
+## Windows 11 native run (WinDivert, Administrator)
+
+On native Windows 11 you can emulate the same link (`RTT/2` symmetric delay,
+symmetric seeded random loss, `c2s` bottleneck rate + 100-packet tail-drop
+queue, and H1 timed non-SYN TCP drop) over loopback with WinDivert:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+pip install -e ".[bench,bench-win]"
+
+# Run from an Administrator PowerShell:
+python bench/run.py --scenario h4 --windivert --runs 3 --out bench/results-win
+python bench/run.py --scenario h1 --windivert --runs 2 --out bench/results-win
+python bench/plot.py --results bench/results-win --out bench/results-win
+
+# Or run all scenarios + plots into bench/results-win/:
+python scripts/dev.py bench
+```
+
+- Output goes to `bench/results-win/` (distinct from Linux `bench/results/`),
+  with `"mode": "real"` and `"backend": "windivert"` in `meta.json` so
+  `bench/plot.py` works unchanged.
+- H5 note: Windows does not support Linux's per-socket `TCP_CONGESTION` option,
+  so `--windivert` collapses H5's `["reno", "cubic"]` to `["win-default"]` and
+  records `tcp_congestion_note` in `meta.json`.
+- Linux `netem` under WSL2 (`sudo python bench/run.py --scenario h1 --out bench/results/h1`)
+  is still supported if your WSL2 kernel provides `sch_netem`.
+
 ## Only the plots, from logs that already exist (seconds)
 
 This is the normal case after a run, and the honest way to change a figure: do not edit the

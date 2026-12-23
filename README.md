@@ -102,10 +102,14 @@ pytest tests/unit/wire -q       # just one part of the suite
 - **Windows (native)** — the library, tests, GUI, terminal demo, simulator
   benchmarks and soak all run natively: create the venv, `pip install -e
   ".[dev,bench,demo]"`, then use `python scripts/dev.py <target>` or the
-  `python -m …` commands directly (there is no `make`). The one thing that
-  cannot run natively is the real netem measurement — Windows has no
-  namespaces or `tc`; the tools say so and point to `--sim`/`--loopback`.
-- **Windows via WSL2** — if you need the real benchmarks on a Windows machine,
+  `python -m …` commands directly (there is no `make`). For real link-emulated
+  benchmarks on Windows 11, install the optional WinDivert extra and run from an
+  **Administrator** PowerShell: `pip install -e ".[bench,bench-win]"`, then
+  `python bench/run.py --scenario h1 --windivert --out bench/results-win` (or
+  `python scripts/dev.py bench`, which defaults to `bench/results-win/`). On
+  Windows, H5 collapses `tcp_congestion` to `["win-default"]` because Windows
+  does not expose Linux's per-socket `TCP_CONGESTION`.
+- **Windows via WSL2** — if you want Linux `netem` namespaces on a Windows machine,
   install Ubuntu under WSL2 (`wsl --install -d Ubuntu`) and follow the Linux
   instructions inside it; `http://127.0.0.1:8765` is reachable from your
   Windows browser. Note that WSL2's kernel must have the `sch_netem` module

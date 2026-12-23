@@ -738,6 +738,15 @@
     if (!bm) return;
     state.benchmarks = bm;
 
+    const realOpt = $("bench-mode-select")?.querySelector('option[value="real"]');
+    if (realOpt && bm.real_backend) {
+      if (bm.real_backend === "windivert") {
+        realOpt.textContent = "Real WinDivert (Admin)";
+      } else if (bm.real_backend === "netem") {
+        realOpt.textContent = "Real netem (root)";
+      }
+    }
+
     const job = bm.job;
     const badge = $("bench-job-badge");
     const stopBtn = $("bench-stop-btn");

@@ -178,3 +178,21 @@ def test_demo_run_uses_keys_context_manager() -> None:
 
     src = inspect.getsource(demo.run)
     assert "with Keys() as keys:" in src
+
+
+@pytest.mark.timeout(30)
+def test_hol_drop_report_formats_dropped_packet() -> None:
+    """drop_report formats DropHook.dropped_at without raising AttributeError."""
+    engine = _engine(streams=2, duration=2.0, interval_ms=20.0, message_bytes=1024, rtt_ms=20.0)
+    engine._build_quic()
+    assert engine._hook is not None
+    assert engine.drop_report() == "no drop yet (press d)"
+    engine._hook.drop_at_s = 0.0
+    for step in range(1, 21):
+        engine.step_quic_to(step * 0.1)
+        if engine._hook.dropped_pn is not None:
+            break
+    assert engine._hook.dropped_pn is not None
+    report = engine.drop_report()
+    assert f"dropped pn={engine._hook.dropped_pn}" in report
+    assert "at t=" in report

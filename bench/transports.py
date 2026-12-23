@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import math
 import time
 from pathlib import Path
 from typing import Any, Protocol
@@ -14,6 +13,16 @@ from bench.env import RunConfig, read_json, write_json
 def stream_ids(count: int) -> list[int]:
     """Client-initiated bidirectional stream ids of one QUIC-lite connection."""
     return [4 * index for index in range(count)]
+
+
+def _run_prefix(plan: dict[str, Any]) -> str:
+    """Filename prefix for one cell and repetition run."""
+    return f"{plan['cell_id']}-run{plan['run']:02d}"
+
+
+def _include_handshake(scenario: dict[str, Any]) -> bool:
+    """True when the scenario measures time-to-first-byte including the handshake (H4)."""
+    return scenario.get("id") == "H4" or bool(scenario.get("include_handshake"))
 
 
 class _DropTransport:
@@ -38,13 +47,19 @@ class TransportAdapter(Protocol):
 
     uses_iptables_drop: bool
 
-    async def run_server(self, plan: dict[str, Any], cfg: RunConfig) -> None: ...
+    async def run_server(self, plan: dict[str, Any], cfg: RunConfig) -> None:
+        """Run the benchmark server side for one cell repetition."""
+        ...
 
-    async def run_client(self, plan: dict[str, Any], port: int, cfg: RunConfig) -> None: ...
+    async def run_client(self, plan: dict[str, Any], port: int, cfg: RunConfig) -> None:
+        """Run the benchmark client side against ``port`` for one cell repetition."""
+        ...
 
     def collect_result(
         self, out: Path, prefix: str, ipt_drop: dict[str, Any] | None
-    ) -> tuple[list[dict[str, Any]], int, dict[str, Any] | None]: ...
+    ) -> tuple[list[dict[str, Any]], int, dict[str, Any] | None]:
+        """Collect per-message latencies, expected count, and drop metadata from disk."""
+        ...
 
 
 class QuicLiteAdapter:
@@ -53,13 +68,14 @@ class QuicLiteAdapter:
     uses_iptables_drop = False
 
     async def run_server(self, plan: dict[str, Any], cfg: RunConfig) -> None:
+        """Run the QUIC-lite server child and record message arrival timestamps."""
         from quiclite.core.interfaces import Closed, StreamData
         from quiclite.io.api import serve
         from tools.qlog_sink import QlogFile
 
         scenario = plan["scenario"]
         out = Path(plan["out"])
-        prefix = f"{plan['cell_id']}-run{plan['run']:02d}"
+        prefix = _run_prefix(plan)
         message_bytes = scenario["message_bytes"]
         expected = scenario["messages_per_stream"] * len(stream_ids(plan["cell"]["streams"]))
 
@@ -103,6 +119,7 @@ class QuicLiteAdapter:
             await server.close()
 
     async def run_client(self, plan: dict[str, Any], port: int, cfg: RunConfig) -> None:
+        """Run the QUIC-lite client child, applying DropHook and logging send timestamps."""
         from quiclite.core.interfaces import Closed, StreamData
         from quiclite.io.api import connect
         from tools.qlog_sink import QlogFile
@@ -110,12 +127,12 @@ class QuicLiteAdapter:
 
         scenario, cell = plan["scenario"], plan["cell"]
         out = Path(plan["out"])
-        prefix = f"{plan['cell_id']}-run{plan['run']:02d}"
+        prefix = _run_prefix(plan)
         ids = stream_ids(cell["streams"])
         message = b"x" * scenario["message_bytes"]
         interval = scenario["interval_ms"] / 1000
         total = scenario["messages_per_stream"]
-        include_handshake = scenario.get("id") == "H4" or bool(scenario.get("include_handshake"))
+        include_handshake = _include_handshake(scenario)
 
         t_connect_start = time.perf_counter()
         client = await connect((cfg.server_ip, port))
@@ -161,6 +178,7 @@ class QuicLiteAdapter:
     def collect_result(
         self, out: Path, prefix: str, ipt_drop: dict[str, Any] | None
     ) -> tuple[list[dict[str, Any]], int, dict[str, Any] | None]:
+        """Join QUIC-lite client write times and server arrivals into per-message latencies."""
         client_data = read_json(out / f"{prefix}-client.json")
         writes = client_data["writes"]
         t0 = float(client_data.get("t0", writes[0][2] if writes else 0.0))
@@ -176,7 +194,7 @@ class QuicLiteAdapter:
             }
             for row in arrived
         ]
-        return latencies, math.ceil(len(writes)), client_data["drop"]
+        return latencies, len(writes), client_data["drop"]
 
 
 class TcpBaselineAdapter:
@@ -187,11 +205,12 @@ class TcpBaselineAdapter:
         self.uses_iptables_drop = not parallel
 
     async def run_server(self, plan: dict[str, Any], cfg: RunConfig) -> None:
+        """Run the TLS/TCP echo server child until all expected messages arrive."""
         from tools.tcp_baseline import run_server
 
         scenario = plan["scenario"]
         out = Path(plan["out"])
-        prefix = f"{plan['cell_id']}-run{plan['run']:02d}"
+        prefix = _run_prefix(plan)
         expected = scenario["messages_per_stream"] * plan["cell"]["streams"]
         server = await run_server(cfg.bind_port, host=cfg.server_ip)
         write_json(out / f"{prefix}-server-ready.json", {"ok": 1, "port": server.port})
@@ -205,15 +224,16 @@ class TcpBaselineAdapter:
             await server.close()
 
     async def run_client(self, plan: dict[str, Any], port: int, cfg: RunConfig) -> None:
+        """Run the TLS/TCP baseline client child and write normalized latency records."""
         from tools.tcp_baseline import run_client
 
         scenario, cell = plan["scenario"], plan["cell"]
         out = Path(plan["out"])
-        prefix = f"{plan['cell_id']}-run{plan['run']:02d}"
+        prefix = _run_prefix(plan)
         interval = scenario["interval_ms"] / 1000
         total = scenario["messages_per_stream"]
         duration = max(interval, total * interval)
-        include_handshake = scenario.get("id") == "H4" or bool(scenario.get("include_handshake"))
+        include_handshake = _include_handshake(scenario)
         records = await run_client(
             port,
             streams=cell["streams"],
@@ -249,6 +269,7 @@ class TcpBaselineAdapter:
     def collect_result(
         self, out: Path, prefix: str, ipt_drop: dict[str, Any] | None
     ) -> tuple[list[dict[str, Any]], int, dict[str, Any] | None]:
+        """Load TLS/TCP latency records and pair them with any iptables drop metadata."""
         client_data = read_json(out / f"{prefix}-client.json")
         return list(client_data["latencies"]), int(client_data["expected"]), ipt_drop
 

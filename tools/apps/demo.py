@@ -63,11 +63,12 @@ DEFAULT_DROP_CMD = ""  # empty means: use the userspace TCP stall proxy
 REFERENCE = 100  # bar width in "percent" units, so the numbers stay integers
 
 
-def _bars(delivered: list[int], expected: int) -> Group:
+def _bars(delivered: list[int], expected: int, *, width: int = REFERENCE) -> Group:
     """One labelled progress bar per stream, fed by HolDemoEngine counters."""
+    bar_width = max(10, width // 2)
     table = Table.grid(padding=(0, 1))
     table.add_column(justify="right", width=3)
-    table.add_column(width=REFERENCE // 2)
+    table.add_column(width=bar_width)
     table.add_column(justify="right", width=9)
     for idx, count in enumerate(delivered):
         table.add_row(
@@ -75,7 +76,7 @@ def _bars(delivered: list[int], expected: int) -> Group:
             ProgressBar(
                 total=max(expected, 1),
                 completed=min(count, expected),
-                width=REFERENCE // 2,
+                width=bar_width,
                 pulse=count == 0,
             ),
             f"{count}/{expected}",
@@ -169,12 +170,12 @@ def render(
     layout.add_column(ratio=1)
     layout.add_row(
         Panel(
-            _bars(snap["tcp"]["delivered"], expected),
+            _bars(snap["tcp"]["delivered"], expected, width=args.width),
             title=f"[bold]TCP[/] single connection ({args.streams} streams)",
             subtitle=str(snap["tcp"]["status"]),
         ),
         Panel(
-            _bars(snap["quic"]["delivered"], expected),
+            _bars(snap["quic"]["delivered"], expected, width=args.width),
             title=f"[bold]QUIC-lite[/] one connection ({args.streams} streams)",
             subtitle=drop_report,
         ),
@@ -201,24 +202,25 @@ def plain_status(snap: dict[str, Any], elapsed: float) -> str:
     return f"t={elapsed:5.1f}s  tcp[{tcp_counts}]  quic[{quic_counts}]"
 
 
-def _hol_config_from_args(args: argparse.Namespace) -> HolConfig:
-    return HolConfig(
+def _hol_config_from_args(args: argparse.Namespace, *, tui: bool) -> HolConfig:
+    cfg = HolConfig(
         streams=args.streams,
-        message_bytes=args.message_bytes,
-        interval_ms=args.interval_ms,
         duration=args.duration,
         rtt_ms=args.rtt_ms,
         link_mbit=args.link_mbit,
         seed=args.seed,
         drop_stream=DROP_STREAM,
         drop_cmd=args.drop_cmd,
-        sim_mode=bool(args.sim or not args.drop_cmd),
     )
+    if tui:
+        cfg.message_bytes = args.message_bytes
+        cfg.interval_ms = args.interval_ms
+    return cfg
 
 
 async def run(args: argparse.Namespace, console: Console) -> int:
     """Drive HolDemoEngine in the terminal until duration ends or q / Ctrl-C / SIGTERM."""
-    engine = HolDemoEngine(_hol_config_from_args(args))
+    engine = HolDemoEngine(_hol_config_from_args(args, tui=True))
     await engine.start()
 
     messages = [f"started: {args.streams} streams, {args.duration:g} s"]
@@ -333,15 +335,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.tui:
         from tools.gui.server import serve_gui
 
-        hol_cfg = HolConfig(
-            streams=args.streams,
-            duration=args.duration,
-            rtt_ms=args.rtt_ms,
-            link_mbit=args.link_mbit,
-            seed=args.seed,
-            drop_cmd=args.drop_cmd,
-            sim_mode=bool(args.sim or not args.drop_cmd),
-        )
+        hol_cfg = _hol_config_from_args(args, tui=False)
         should_open = (not args.no_open) and sys.stdout.isatty()
         try:
             return asyncio.run(

@@ -95,15 +95,17 @@ class MitmResult:
         return bool(self.client_hello_pub) and self.client_hello_pub != self.proxy_hello_pub
 
 
-def _capture_hello(sink: dict[str, bytes], name: str) -> Any:
-    """A link filter that records the public key of the first ClientHello it sees."""
+def _capture_hello(sink: dict[str, bytes], name: str, *, exact: bool = True) -> Any:
+    """A link filter that records the X25519 public key of the first hello it sees."""
 
     def capture(data: bytes, _now: float) -> bytes:
         header, body = decode_packet(data)
         if header.flags == FLAG_HANDSHAKE and name not in sink:
             for frame in decode_frames(body):
-                if isinstance(frame, CryptoFrame) and len(frame.data) == 1 + PUB_LEN:
-                    sink[name] = bytes(frame.data[1:])
+                if isinstance(frame, CryptoFrame) and (
+                    len(frame.data) == 1 + PUB_LEN if exact else len(frame.data) >= 1 + PUB_LEN
+                ):
+                    sink[name] = bytes(frame.data[1 : 1 + PUB_LEN])
                     break
         return data
 
@@ -319,7 +321,7 @@ class PinnedDirectResult:
 def run_pinned_mitm(
     seed: int = 42, marker: bytes = MARKER, max_time: float = MAX_TIME
 ) -> PinnedMitmResult:
-    """Run a real 4-hop MITM against a pinned client; client rejects the forged ServerHello."""
+    """Run a 2-hop client-vs-forged-proxy handshake; pinned client rejects forged ServerHello."""
     server_key = Ed25519PrivateKey.from_private_bytes(random.Random(seed + 100).randbytes(32))
     server_pub = server_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
     attacker_key = Ed25519PrivateKey.from_private_bytes(random.Random(seed + 200).randbytes(32))
@@ -338,17 +340,7 @@ def run_pinned_mitm(
 
     hellos: dict[str, bytes] = {}
     to_proxy.filters.append(_capture_hello(hellos, "client"))
-
-    def capture_forged(data: bytes, _now: float) -> bytes:
-        header, body = decode_packet(data)
-        if header.flags == FLAG_HANDSHAKE and "attacker" not in hellos:
-            for frame in decode_frames(body):
-                if isinstance(frame, CryptoFrame) and len(frame.data) >= 1 + PUB_LEN:
-                    hellos["attacker"] = bytes(frame.data[1 : 1 + PUB_LEN])
-                    break
-        return data
-
-    from_proxy.filters.append(capture_forged)
+    from_proxy.filters.append(_capture_hello(hellos, "attacker", exact=False))
     real_client.send(real_client.open_stream(), marker, fin=True)
 
     attacker_saw = bytearray()
@@ -439,7 +431,8 @@ def run_pinned_direct(
     completed = sim.run_until(done, max_time)
     c_keys = sim.client.handshake.keys
     s_keys = sim.server.handshake.keys
-    assert c_keys is not None and s_keys is not None
+    if not completed or c_keys is None or s_keys is None:
+        raise RuntimeError("pinned direct handshake did not complete")
     client_pub = hellos.get("client", b"")
     transcript = (
         f"Direct Ed25519 pinned handshake, seed {seed}, {sim.scheduler.now:.3f} virtual s",

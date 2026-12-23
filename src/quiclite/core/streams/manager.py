@@ -537,24 +537,20 @@ class StreamManager:
                 ):
                     raise ReceiveWindowExceeded("max concurrent streams exceeded")
                 new_streams.add(frame.stream_id)
-                probe = _RecvState(frame.stream_id, self.config.stream_recv_window)
+                recv_state = _RecvState(frame.stream_id, self.config.stream_recv_window)
                 prev_highest = staged_highest.get(frame.stream_id, 0)
-                new_highest, new_final = probe.validate_frame(
-                    frame.offset,
-                    frame.data,
-                    frame.fin,
-                    staged_highest=prev_highest,
-                    staged_final=staged_final.get(frame.stream_id),
-                )
+                prev_final = staged_final.get(frame.stream_id)
             else:
-                prev_highest = staged_highest.get(frame.stream_id, state.recv.highest_offset)
-                new_highest, new_final = state.recv.validate_frame(
-                    frame.offset,
-                    frame.data,
-                    frame.fin,
-                    staged_highest=prev_highest,
-                    staged_final=staged_final.get(frame.stream_id, state.recv.final_size),
-                )
+                recv_state = state.recv
+                prev_highest = staged_highest.get(frame.stream_id, recv_state.highest_offset)
+                prev_final = staged_final.get(frame.stream_id, recv_state.final_size)
+            new_highest, new_final = recv_state.validate_frame(
+                frame.offset,
+                frame.data,
+                frame.fin,
+                staged_highest=prev_highest,
+                staged_final=prev_final,
+            )
             extra_total += new_highest - prev_highest
             staged_highest[frame.stream_id] = new_highest
             staged_final[frame.stream_id] = new_final

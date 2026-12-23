@@ -37,12 +37,13 @@ class _ClientProtocol(asyncio.DatagramProtocol):
 class _ServerProtocol(asyncio.DatagramProtocol):
     """UDP protocol forwarding datagrams into ``QuicServer``."""
 
-    def __init__(self, server: QuicServer) -> None:
-        self._server = server
+    def __init__(self) -> None:
+        self.server: QuicServer | None = None
 
     def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
         """Route an incoming datagram into the owning server."""
-        self._server._on_datagram(data, addr)
+        if self.server is not None:
+            self.server._on_datagram(data, addr)
 
 
 class QuicConnection:
@@ -222,11 +223,8 @@ class QuicServer:
             self.connections[header.cid] = connection
             self._new_connections.put_nowait(connection)
             connection.flush()
-            if connection.closed and self.connections.get(header.cid) is connection:
-                self._drop_connection(header.cid)
-            return
-
-        connection.on_datagram(data, addr)
+        else:
+            connection.on_datagram(data, addr)
         if connection.closed and self.connections.get(header.cid) is connection:
             self._drop_connection(header.cid)
 
@@ -288,15 +286,9 @@ async def connect(addr: tuple[str, int], config: Config | None = None) -> QuicCo
 async def serve(addr: tuple[str, int], config: Config | None = None) -> QuicServer:
     """Bind a UDP socket and return a server that can ``accept`` connections."""
     loop = asyncio.get_running_loop()
-    server_holder: list[QuicServer] = []
-
-    class _BoundProtocol(asyncio.DatagramProtocol):
-        def datagram_received(self, data: bytes, peer: tuple[str, int]) -> None:
-            if server_holder:
-                server_holder[0]._on_datagram(data, peer)
-
-    transport, _ = await loop.create_datagram_endpoint(lambda: _BoundProtocol(), local_addr=addr)
+    protocol = _ServerProtocol()
+    transport, _ = await loop.create_datagram_endpoint(lambda: protocol, local_addr=addr)
     sockname = transport.get_extra_info("sockname")
     server = QuicServer(transport, loop, (sockname[0], sockname[1]), config)
-    server_holder.append(server)
+    protocol.server = server
     return server

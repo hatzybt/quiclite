@@ -26,14 +26,17 @@ class RunConfig:
 
     @property
     def client_ip(self) -> str:
+        """Client IP address (loopback or netns ``qa``)."""
         return "127.0.0.1" if self.loopback else "10.99.0.1"
 
     @property
     def server_ip(self) -> str:
+        """Server IP address (loopback or netns ``qb``)."""
         return "127.0.0.1" if self.loopback else "10.99.0.2"
 
     @property
     def bind_port(self) -> int:
+        """Server bind port (ephemeral 0 in loopback mode, else configured port)."""
         return 0 if self.loopback else self.port
 
 

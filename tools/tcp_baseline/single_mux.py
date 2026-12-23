@@ -14,6 +14,7 @@ import ssl
 import struct
 import tempfile
 import time
+from dataclasses import dataclass
 
 from tools.schedule import iter_tick_schedule
 from tools.tcp_baseline.certs import make_cert
@@ -137,18 +138,23 @@ class TcpServer:
             self._cert_dir = None
 
 
-async def run_server(port: int, *, host: str = HOST) -> TcpServer:
+async def run_server(port: int, *, host: str | None = None) -> TcpServer:
     """Start a TLS echo server on ``host`` and return it (port 0 picks a free port)."""
-    cert_dir = tempfile.mkdtemp(prefix="quiclite-tls-")
-    cert_path, key_path = make_cert(cert_dir)
-    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    context.load_cert_chain(cert_path, key_path)
-
-    server = TcpServer(cert_dir=cert_dir)
+    target_host = HOST if host is None else host
+    cert_dir: str | None = None
     try:
-        server._server = await asyncio.start_server(server._handle, host, port, ssl=context)
+        cert_dir = tempfile.mkdtemp(prefix="quiclite-tls-")
+        cert_path, key_path = make_cert(cert_dir)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(cert_path, key_path)
+
+        server = TcpServer(cert_dir=cert_dir)
+        server._server = await asyncio.start_server(
+            server._handle, target_host, port, ssl=context
+        )
     except BaseException:
-        shutil.rmtree(cert_dir, ignore_errors=True)
+        if cert_dir is not None:
+            shutil.rmtree(cert_dir, ignore_errors=True)
         raise
     sock = server._server.sockets[0]
     server.port = int(sock.getsockname()[1])
@@ -194,20 +200,27 @@ async def _send_schedule(
         await client.drain()
 
 
+@dataclass(frozen=True)
+class _TcpWorkload:
+    """Internal workload parameters forwarded to each TLS client connection."""
+
+    port: int
+    host: str
+    message_size: int
+    interval: float
+    duration: float
+    messages_per_stream: int | None = None
+    tcp_congestion: str | None = None
+    include_handshake: bool = False
+
+
 async def _run_client_on_connection(
-    port: int,
-    stream_ids: list[int],
-    message_size: int,
-    interval: float,
-    duration: float,
-    *,
-    host: str = HOST,
-    messages_per_stream: int | None = None,
-    tcp_congestion: str | None = None,
-    include_handshake: bool = False,
+    stream_ids: list[int], workload: _TcpWorkload
 ) -> list[tuple[int, float, float]]:
-    t_connect_start = time.perf_counter() if include_handshake else None
-    client = await TcpMuxClient.connect(host, port, tcp_congestion=tcp_congestion)
+    t_connect_start = time.perf_counter() if workload.include_handshake else None
+    client = await TcpMuxClient.connect(
+        workload.host, workload.port, tcp_congestion=workload.tcp_congestion
+    )
     sent: list[tuple[int, float]] = []
     arrivals: list[float] = []
     reader_task = asyncio.create_task(_read_arrivals(client, arrivals))
@@ -216,10 +229,10 @@ async def _run_client_on_connection(
             client,
             sent,
             stream_ids,
-            message_size,
-            interval,
-            duration,
-            messages_per_stream=messages_per_stream,
+            workload.message_size,
+            workload.interval,
+            workload.duration,
+            messages_per_stream=workload.messages_per_stream,
             first_tick_start=t_connect_start,
         )
         while len(arrivals) < len(sent):
@@ -247,39 +260,26 @@ async def run_client(
     interval: float,
     duration: float,
     *,
-    host: str = HOST,
+    host: str | None = None,
     messages_per_stream: int | None = None,
     tcp_congestion: str | None = None,
     include_handshake: bool = False,
     parallel: bool = False,
 ) -> list[tuple[int, float, float]]:
     """Run a TLS workload over one multiplexed connection or N parallel connections."""
-    if parallel:
-        results = await asyncio.gather(
-            *[
-                _run_client_on_connection(
-                    port,
-                    [stream_id],
-                    message_size,
-                    interval,
-                    duration,
-                    host=host,
-                    messages_per_stream=messages_per_stream,
-                    tcp_congestion=tcp_congestion,
-                    include_handshake=include_handshake,
-                )
-                for stream_id in range(streams)
-            ]
-        )
-        return [record for stream_result in results for record in stream_result]
-    return await _run_client_on_connection(
-        port,
-        list(range(streams)),
-        message_size,
-        interval,
-        duration,
-        host=host,
+    workload = _TcpWorkload(
+        port=port,
+        host=HOST if host is None else host,
+        message_size=message_size,
+        interval=interval,
+        duration=duration,
         messages_per_stream=messages_per_stream,
         tcp_congestion=tcp_congestion,
         include_handshake=include_handshake,
     )
+    if parallel:
+        results = await asyncio.gather(
+            *[_run_client_on_connection([stream_id], workload) for stream_id in range(streams)]
+        )
+        return [record for stream_result in results for record in stream_result]
+    return await _run_client_on_connection(list(range(streams)), workload)

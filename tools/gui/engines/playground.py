@@ -11,6 +11,7 @@ from typing import Any, Protocol
 from quiclite.core.connection import Connection
 from quiclite.core.interfaces import Closed, Config, HandshakeDone, StreamData
 from quiclite.io.api import QuicConnection, QuicServer, connect, serve
+from quiclite.wire.errors import DecodeError
 from quiclite.wire.header import FLAG_HANDSHAKE, FLAG_ONE_RTT, decode_packet
 from tools.lossy_proxy import LossyProxy
 from tools.sim.clock import Scheduler
@@ -54,27 +55,24 @@ class _PlaygroundTransport(Protocol):
     def send(self, stream_id: int, payload: bytes, *, fin: bool) -> bool: ...
 
 
+@dataclass(frozen=True)
+class _PlaygroundCallbacks:
+    """Callbacks forwarded from ``PlaygroundEngine`` into a transport adapter."""
+
+    on_qlog: Callable[[str, dict[str, Any]], None]
+    on_packet: Callable[[str, bytes, float, bool], None]
+    on_message: Callable[[str, int, bytes, bool, float], None]
+    on_handshake_done: Callable[[], None]
+    take_drop_next: Callable[[], bool]
+    set_elapsed: Callable[[float], None]
+
+
 class _SimPlaygroundAdapter:
     """In-process virtual-clock adapter for ``PlaygroundEngine``."""
 
-    def __init__(
-        self,
-        cfg: PlaygroundConfig,
-        *,
-        on_qlog: Callable[[str, dict[str, Any]], None],
-        on_packet: Callable[[str, bytes, float, bool], None],
-        on_message: Callable[[str, int, bytes, bool, float], None],
-        on_handshake_done: Callable[[], None],
-        take_drop_next: Callable[[], bool],
-        set_elapsed: Callable[[float], None],
-    ) -> None:
+    def __init__(self, cfg: PlaygroundConfig, callbacks: _PlaygroundCallbacks) -> None:
         self._cfg = cfg
-        self._on_qlog = on_qlog
-        self._on_packet = on_packet
-        self._on_message = on_message
-        self._on_handshake_done = on_handshake_done
-        self._take_drop_next = take_drop_next
-        self._set_elapsed = set_elapsed
+        self._cb = callbacks
         self._elapsed = 0.0
         self._sim: Simulation | None = None
         self._task: asyncio.Task[Any] | None = None
@@ -96,21 +94,21 @@ class _SimPlaygroundAdapter:
             reorder=cfg.reorder_pct / 100.0,
             rate_bps=cfg.rate_mbit * 1_000_000.0,
             symmetric_rate=False,
-            client_qlog=lambda e: self._on_qlog("client", e),
-            server_qlog=lambda e: self._on_qlog("server", e),
+            client_qlog=lambda e: self._cb.on_qlog("client", e),
+            server_qlog=lambda e: self._cb.on_qlog("server", e),
             scheduler=scheduler,
             watchdog_limit=200_000,
         )
 
         def filter_cs(data: bytes, now: float) -> bytes | None:
-            if self._take_drop_next():
-                self._on_packet("c2s", data, now, True)
+            if self._cb.take_drop_next():
+                self._cb.on_packet("c2s", data, now, True)
                 return None
-            self._on_packet("c2s", data, now, False)
+            self._cb.on_packet("c2s", data, now, False)
             return data
 
         def filter_sc(data: bytes, now: float) -> bytes | None:
-            self._on_packet("s2c", data, now, False)
+            self._cb.on_packet("s2c", data, now, False)
             return data
 
         sim.link_cs.filters.append(filter_cs)
@@ -119,8 +117,8 @@ class _SimPlaygroundAdapter:
 
         sim.run_until(lambda _s: sim.client.handshake.done, 5.0)
         self._elapsed = scheduler.now
-        self._set_elapsed(self._elapsed)
-        self._on_handshake_done()
+        self._cb.set_elapsed(self._elapsed)
+        self._cb.on_handshake_done()
         self._drain_events()
         self._task = asyncio.create_task(self._loop())
 
@@ -133,7 +131,7 @@ class _SimPlaygroundAdapter:
                 dt = min(0.08, now_wall - last_wall)
                 last_wall = now_wall
                 self._elapsed += dt
-                self._set_elapsed(self._elapsed)
+                self._cb.set_elapsed(self._elapsed)
                 self._sim.advance_to(self._elapsed, slack=1.0)
                 self._drain_events()
         except asyncio.CancelledError:
@@ -144,10 +142,10 @@ class _SimPlaygroundAdapter:
             return
         for ev in self._sim.drain_server_events():
             if isinstance(ev, StreamData):
-                self._on_message("c2s", ev.stream_id, ev.data, ev.fin, self._elapsed)
+                self._cb.on_message("c2s", ev.stream_id, ev.data, ev.fin, self._elapsed)
         for ev in self._sim.drain_client_events():
             if isinstance(ev, HandshakeDone):
-                self._on_handshake_done()
+                self._cb.on_handshake_done()
 
     def update_link(self, cfg: PlaygroundConfig) -> None:
         self._cfg = cfg
@@ -183,24 +181,9 @@ class _SimPlaygroundAdapter:
 class _UdpPlaygroundAdapter:
     """Real loopback UDP + ``LossyProxy`` adapter for ``PlaygroundEngine``."""
 
-    def __init__(
-        self,
-        cfg: PlaygroundConfig,
-        *,
-        on_qlog: Callable[[str, dict[str, Any]], None],
-        on_packet: Callable[[str, bytes, float, bool], None],
-        on_message: Callable[[str, int, bytes, bool, float], None],
-        on_handshake_done: Callable[[], None],
-        take_drop_next: Callable[[], bool],
-        set_elapsed: Callable[[float], None],
-    ) -> None:
+    def __init__(self, cfg: PlaygroundConfig, callbacks: _PlaygroundCallbacks) -> None:
         self._cfg = cfg
-        self._on_qlog = on_qlog
-        self._on_packet = on_packet
-        self._on_message = on_message
-        self._on_handshake_done = on_handshake_done
-        self._take_drop_next = take_drop_next
-        self._set_elapsed = set_elapsed
+        self._cb = callbacks
         self._started_wall = 0.0
         self._server: QuicServer | None = None
         self._proxy: LossyProxy | None = None
@@ -217,10 +200,10 @@ class _UdpPlaygroundAdapter:
 
         def observe(direction: str, data: bytes, _now: float) -> bool:
             rel_t = max(0.0, time.monotonic() - self._started_wall)
-            if direction == "c2s" and self._take_drop_next():
-                self._on_packet(direction, data, rel_t, True)
+            if direction == "c2s" and self._cb.take_drop_next():
+                self._cb.on_packet(direction, data, rel_t, True)
                 return False
-            self._on_packet(direction, data, rel_t, False)
+            self._cb.on_packet(direction, data, rel_t, False)
             return True
 
         accept_task: asyncio.Task[QuicConnection] | None = None
@@ -242,15 +225,15 @@ class _UdpPlaygroundAdapter:
                 accept_task.cancel()
                 try:
                     await accept_task
-                except BaseException:
+                except asyncio.CancelledError:
                     pass
             await self.stop()
             raise
 
-        self._client.conn.qlog = lambda e: self._on_qlog("client", e)
-        self._server_conn.conn.qlog = lambda e: self._on_qlog("server", e)
-        self._on_handshake_done()
-        self._on_qlog(
+        self._client.conn.qlog = lambda e: self._cb.on_qlog("client", e)
+        self._server_conn.conn.qlog = lambda e: self._cb.on_qlog("server", e)
+        self._cb.on_handshake_done()
+        self._cb.on_qlog(
             "client",
             {
                 "t": 0.0,
@@ -270,9 +253,9 @@ class _UdpPlaygroundAdapter:
             except (asyncio.CancelledError, ConnectionError):
                 return
             now = max(0.0, time.monotonic() - self._started_wall)
-            self._set_elapsed(now)
+            self._cb.set_elapsed(now)
             if isinstance(ev, StreamData):
-                self._on_message(direction, ev.stream_id, ev.data, ev.fin, now)
+                self._cb.on_message(direction, ev.stream_id, ev.data, ev.fin, now)
             elif isinstance(ev, Closed):
                 return
 
@@ -384,7 +367,7 @@ class PlaygroundEngine:
             cid = hdr.cid.hex()
             pn = hdr.pn
             sealed = hdr.flags == FLAG_ONE_RTT
-        except Exception:
+        except DecodeError:
             flags = "INVALID"
             cid = "—"
             pn = -1
@@ -420,9 +403,7 @@ class PlaygroundEngine:
         self._drop_next = False
         self.open_streams = [0, 4, 8]
 
-        adapter_cls = _UdpPlaygroundAdapter if self.config.mode == "udp" else _SimPlaygroundAdapter
-        transport: _PlaygroundTransport = adapter_cls(
-            self.config,
+        callbacks = _PlaygroundCallbacks(
             on_qlog=self._record_qlog,
             on_packet=self._capture_packet,
             on_message=self._record_message,
@@ -430,6 +411,8 @@ class PlaygroundEngine:
             take_drop_next=self._take_drop_next,
             set_elapsed=self._set_elapsed,
         )
+        adapter_cls = _UdpPlaygroundAdapter if self.config.mode == "udp" else _SimPlaygroundAdapter
+        transport: _PlaygroundTransport = adapter_cls(self.config, callbacks)
         await transport.start()
         self._transport = transport
         self.running = True

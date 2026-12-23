@@ -352,7 +352,7 @@ class Connection:
         reason = raw.decode("utf-8", errors="ignore")
         return CloseFrame(frame.error_code, reason)
 
-    def _build_next_datagram(self, now: float, probes_left: int) -> bytes | None:
+    def _build_next_datagram(self, now: float, probing: bool) -> bytes | None:
         """Build and emit the next outgoing datagram, or None if nothing to send."""
         frames: list[Frame] = []
         handshake_complete = self.handshake.done
@@ -376,12 +376,12 @@ class Connection:
                 frames.extend(crypto_frames)
                 flags = FLAG_HANDSHAKE
         elif handshake_complete and (
-            self.recovery.can_send(self.config.max_datagram_size) or probes_left > 0
+            self.recovery.can_send(self.config.max_datagram_size) or probing
         ):
             flags = FLAG_ONE_RTT
             frames.extend(self.streams.pop_frames(self._budget_left(frames, flags)))
 
-        if probes_left > 0 and not any(is_ack_eliciting(frame) for frame in frames):
+        if probing and not any(is_ack_eliciting(frame) for frame in frames):
             probe_frames = self._probe_frames(self._budget_left(frames, flags))
             if any(isinstance(frame, CryptoFrame) for frame in probe_frames):
                 flags = FLAG_HANDSHAKE
@@ -414,7 +414,7 @@ class Connection:
         out: list[bytes] = []
         for _ in range(_MAX_PACKETS_PER_CALL):
             probing = self.recovery.probe_needed
-            packet = self._build_next_datagram(now, 1 if probing else 0)
+            packet = self._build_next_datagram(now, probing)
             if packet is None:
                 break
             out.append(packet)

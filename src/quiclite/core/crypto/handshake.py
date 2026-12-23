@@ -247,10 +247,6 @@ class Handshake:
 
     def _on_server_hello(self, frame: CryptoFrame) -> list[CryptoFrame]:
         server_pub, signature = self._parse_server_hello(frame.data)
-        if self._peer_pub is not None:
-            # A repeated (or later) ServerHello must not change state or keys.
-            return []
-
         self._check_pinned(server_pub, signature)
         keys = derive_keys(self._shared_secret(server_pub), self._my_pub, server_pub, True)
         self._peer_pub = server_pub

@@ -185,7 +185,6 @@ class HolConfig:
     seed: int = 7
     drop_stream: int = 0
     drop_cmd: str = ""
-    sim_mode: bool = True
 
 
 class HolDemoEngine:
@@ -531,9 +530,11 @@ class HolDemoEngine:
         """One-line drop status for TUI subtitles."""
         if self._hook is None or self._hook.dropped_pn is None:
             return "no drop yet (press d)"
+        dropped_at = self._hook.dropped_at
+        at_str = f"{dropped_at:.2f}s" if dropped_at is not None else "?"
         return (
             f"dropped pn={self._hook.dropped_pn} (stream {self._hook.drop_stream}) "
-            f"at t={self._hook.dropped_at_s:.2f}s"
+            f"at t={at_str}"
         )
 
     def snapshot(self) -> dict[str, Any]:

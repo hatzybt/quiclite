@@ -134,6 +134,7 @@ simulator, or a test harness unchanged.
 
 ## Further reading
 
+- `docs/guide/` — how to integrate `quiclite` into an app (quick start, Learn, Reference).
 - `docs/report/` — findings (throughput ceiling, congestion evidence,
   profile notes).
 - `bench/README.md` — how measurements are taken and why they are credible.

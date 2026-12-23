@@ -17,3 +17,13 @@ bench/results/first_run/quic_client.json
 bench/results/first_run/quic_server.json
 bench/results/first_run/quic_server_ready.json
 bench/results/first_run/tcp_server_ready.json
+
+# Local-only agent kit and task tracking
+quiclite-agent-kit.zip
+progress/
+.opencode/
+.pi/
+AGENTS.md
+PROMPTS.md
+scripts/agentkit.py
+docs/agent/

@@ -24,7 +24,6 @@ RTT and rate limits.
 | Terminal demo | `tools/apps/demo.py` | Rich TUI: 8 streams on one TCP connection next to 8 streams on one QUIC-lite connection; press `d` to drop one packet and watch only stream 0 pause. |
 | Benchmarks | `bench/` | Scenarios h1–h5 (`bench/scenarios/*.json`): the same cells run through the simulator or through real Linux **netem** namespaces; plots are always drawn from the logged data. |
 | Soak runner | `tools/soak.py` | Seeded randomized transfers checking byte-exact delivery, the C4 congestion invariants and a deadlock watchdog. |
-| Agent kit | `scripts/agentkit.py`, `docs/` | The 8-week task system this repo was built with (115 tasks, specs, ADRs, student manual, journals). See [Working on the code](#working-on-the-code). |
 
 ## Requirements
 
@@ -117,18 +116,15 @@ pytest tests/unit/wire -q       # just one part of the suite
 
 ## Working on the code
 
-This repository doubled as an 8-week student project run by AI agents under
-written rules (`AGENTS.md`). The durable record is in the repo:
+The durable design and verification record lives in:
 
 - `docs/spec/` — the pinned specs (wire format, contracts, algorithms, test
   catalog, gates). **Specs are law**; code that disagrees with them is wrong.
 - `docs/adr/` — decision records (crypto choices, loss/PTO timers, C4
   invariant, Ed25519 pinning, stream caps, …).
 - `docs/manual/` — the student manual; `STEPS.md` is the reproduce-by-hand
-  log of every finished task.
-- `progress/` — task journals, gate evidence, blockers.
-- `python scripts/agentkit.py next A` — which task is next for role A
-  (then B/C/D/E). Readers who just want to run the program can ignore this.
+  log of completed steps.
+- `docs/plans/` — implementation plans and handoff notes.
 
 One rule shapes the whole codebase: `src/quiclite/wire/` and
 `src/quiclite/core/` are pure Sans-I/O state machines — no sockets, no
@@ -141,4 +137,3 @@ simulator, or a test harness unchanged.
 - `docs/report/` — findings (throughput ceiling, congestion evidence,
   profile notes).
 - `bench/README.md` — how measurements are taken and why they are credible.
-- `docs/agent/05-glossary.md` — terms (HoL blocking, PTO, cwnd, qlog, …).

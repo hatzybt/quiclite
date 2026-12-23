@@ -196,3 +196,30 @@ def test_hol_drop_report_formats_dropped_packet() -> None:
     report = engine.drop_report()
     assert f"dropped pn={engine._hook.dropped_pn}" in report
     assert "at t=" in report
+
+
+def test_congestion_snapshot_keys_match_frontend() -> None:
+    """Tab 2 snapshot provides t, blackhole_active, and log expected by app.js."""
+    from tools.gui.engines.congestion import CongestionEngine
+
+    snap = CongestionEngine().snapshot()
+    assert isinstance(snap["t"], float)
+    assert isinstance(snap["blackhole_active"], bool)
+    assert isinstance(snap["log"], list)
+
+
+def test_tui_bars_clamp_to_narrow_panel() -> None:
+    """On an 80-col terminal, s0..s3 labels and counts stay visible without truncation."""
+    pytest.importorskip("rich")
+    from io import StringIO
+
+    from rich.console import Console
+    from rich.panel import Panel
+
+    buf = StringIO()
+    console = Console(file=buf, width=39, force_terminal=False)
+    console.print(Panel(demo._bars([202, 202, 202, 202], 1200, width=80, panel_width=39)))
+    out = buf.getvalue()
+    assert "s0" in out
+    assert "s3" in out
+    assert "202/1200" in out

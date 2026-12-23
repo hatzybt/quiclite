@@ -663,6 +663,7 @@
         : "tools.sim active"
       : "Idle";
     $("pg-start-label").textContent = pg.running ? "Restart session" : "Start session";
+    $("pg-stop-btn").classList.toggle("hidden", !pg.running);
     $("pg-drop-btn").classList.toggle("btn-danger", !pg.drop_armed);
 
     // Messages
@@ -893,6 +894,9 @@
     });
     $("pg-start-btn").addEventListener("click", () => {
       postJson("/api/playground/start", { mode: state.pgMode }).then(renderPlayground);
+    });
+    $("pg-stop-btn").addEventListener("click", () => {
+      postJson("/api/playground/stop").then(renderPlayground);
     });
     $("pg-drop-btn").addEventListener("click", () => {
       postJson("/api/playground/drop").then((r) => renderPlayground(r.playground));

@@ -391,6 +391,10 @@ class GuiApp:
             await self.playground.start(str(mode) if mode else None)
             await self._send_json(writer, 200, self.playground.snapshot())
             return
+        if path == "/api/playground/stop":
+            await self.playground.stop()
+            await self._send_json(writer, 200, self.playground.snapshot())
+            return
         if path == "/api/playground/config":
             self.playground.update_link(body)
             await self._send_json(writer, 200, self.playground.snapshot())

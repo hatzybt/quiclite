@@ -63,13 +63,25 @@ DEFAULT_DROP_CMD = ""  # empty means: use the userspace TCP stall proxy
 REFERENCE = 100  # bar width in "percent" units, so the numbers stay integers
 
 
-def _bars(delivered: list[int], expected: int, *, width: int = REFERENCE) -> Group:
+def _bars(
+    delivered: list[int],
+    expected: int,
+    *,
+    width: int = REFERENCE,
+    panel_width: int | None = None,
+) -> Group:
     """One labelled progress bar per stream, fed by HolDemoEngine counters."""
+    label_w = max(3, len(f"s{max(len(delivered) - 1, 0)}"))
+    count_w = max(9, len(f"{expected}/{expected}"))
     bar_width = max(10, width // 2)
+    if panel_width is not None:
+        # Leave room for panel borders/padding (4), label, count, and 2 column gaps (2).
+        max_bar = max(4, panel_width - 4 - label_w - count_w - 2)
+        bar_width = min(bar_width, max_bar)
     table = Table.grid(padding=(0, 1))
-    table.add_column(justify="right", width=3)
+    table.add_column(justify="right", width=label_w, no_wrap=True)
     table.add_column(width=bar_width)
-    table.add_column(justify="right", width=9)
+    table.add_column(justify="right", width=count_w, no_wrap=True)
     for idx, count in enumerate(delivered):
         table.add_row(
             f"s{idx}",
@@ -162,20 +174,33 @@ def render(
     snap: dict[str, Any],
     drop_report: str,
     messages: list[str],
+    *,
+    console_width: int = 80,
 ) -> Table:
     """The whole screen: two panels, the keys line and the last few events."""
     expected = int(snap["expected"])
+    panel_width = max(24, (console_width - 2) // 2)
     layout = Table.grid(padding=(0, 1), expand=True)
     layout.add_column(ratio=1)
     layout.add_column(ratio=1)
     layout.add_row(
         Panel(
-            _bars(snap["tcp"]["delivered"], expected, width=args.width),
+            _bars(
+                snap["tcp"]["delivered"],
+                expected,
+                width=args.width,
+                panel_width=panel_width,
+            ),
             title=f"[bold]TCP[/] single connection ({args.streams} streams)",
             subtitle=str(snap["tcp"]["status"]),
         ),
         Panel(
-            _bars(snap["quic"]["delivered"], expected, width=args.width),
+            _bars(
+                snap["quic"]["delivered"],
+                expected,
+                width=args.width,
+                panel_width=panel_width,
+            ),
             title=f"[bold]QUIC-lite[/] one connection ({args.streams} streams)",
             subtitle=drop_report,
         ),
@@ -233,7 +258,13 @@ async def run(args: argparse.Namespace, console: Console) -> int:
             pass
     last_line = 0.0
     live = Live(
-        render(args, engine.snapshot(), engine.drop_report(), messages),
+        render(
+            args,
+            engine.snapshot(),
+            engine.drop_report(),
+            messages,
+            console_width=console.width,
+        ),
         console=console,
         refresh_per_second=10,
     )
@@ -254,7 +285,15 @@ async def run(args: argparse.Namespace, console: Console) -> int:
                 snap = engine.snapshot()
                 elapsed = float(snap["elapsed"])
                 if console.is_terminal:
-                    live.update(render(args, snap, engine.drop_report(), messages))
+                    live.update(
+                        render(
+                            args,
+                            snap,
+                            engine.drop_report(),
+                            messages,
+                            console_width=console.width,
+                        )
+                    )
                 elif elapsed - last_line >= 1.0:
                     last_line = elapsed
                     console.print(plain_status(snap, elapsed) + "  " + engine.drop_report())
